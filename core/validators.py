@@ -19,6 +19,7 @@ no st.* calls) e sono testabili in isolamento.
 from __future__ import annotations
 
 from typing import Any
+from math import isfinite
 
 
 # ---------------------------------------------------------------------------
@@ -52,7 +53,9 @@ def validate_daily_entry(
         except ValueError:
             errors.append(f"Data non valida: '{entry_date}' (formato ISO atteso).")
             d_obj = None
-    if d_obj is not None and not isinstance(d_obj, _date):
+    if d_obj is None and not errors:
+        errors.append("Data obbligatoria.")
+    if d_obj is not None and type(d_obj) is not _date:
         errors.append("Data: tipo non riconosciuto, atteso datetime.date.")
 
     if not isinstance(feedstocks, dict):
@@ -66,6 +69,9 @@ def validate_daily_entry(
             qv = float(qty)
         except (TypeError, ValueError):
             errors.append(f"Quantita' non numerica per '{fname}': {qty!r}.")
+            continue
+        if isinstance(qty, bool) or not isfinite(qv):
+            errors.append(f"Quantita non finita o non numerica per {fname!r}.")
             continue
         if qv < 0:
             errors.append(

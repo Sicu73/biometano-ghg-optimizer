@@ -26,6 +26,7 @@ NB: ammortamento lineare 15 anni standard (allineato durata tariffa).
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import math
 from typing import Any
 
 from core.constants import PCI_BIOMETHANE_KWH_SMC
@@ -78,6 +79,9 @@ class BusinessPlan:
     npv_project: float = 0.0          # NPV @ discount_rate
     payback_years: float | None = None
     discount_rate_pct: float = 0.0
+    eligible_capex_eur: float | None = None
+    grant_ceiling_eur: float | None = None
+    pnrr_quota_pct: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -94,6 +98,9 @@ class BusinessPlan:
             "npv_project": self.npv_project,
             "payback_years": self.payback_years,
             "discount_rate_pct": self.discount_rate_pct,
+            "eligible_capex_eur": self.eligible_capex_eur,
+            "grant_ceiling_eur": self.grant_ceiling_eur,
+            "pnrr_quota_pct": self.pnrr_quota_pct,
             "rows": [r.__dict__ for r in self.rows],
         }
 
@@ -188,6 +195,8 @@ def build_business_plan(
     capex_eur_per_smch: float,
     opex_eur_per_smch_year: float,
     pnrr_quota_pct: float = 0.0,
+    eligible_capex_eur: float | None = None,
+    grant_ceiling_eur: float | None = None,
     durata_tariffa: int = DEFAULT_DURATA_TARIFFA,
     ore_anno: float = DEFAULT_ORE_ANNO,
     pci_kwh_per_smc: float = DEFAULT_PCI_KWH_SMC,
@@ -224,7 +233,19 @@ def build_business_plan(
     # IRR/NPV). Il cap economico reale (40% M2C2, 50-60% ZES Sud) resta scelta
     # dell'utente, non imposto qui.
     _pnrr_pct = max(0.0, min(100.0, float(pnrr_quota_pct)))
-    pnrr_grant = capex_total * _pnrr_pct / 100.0
+    # Importi di scenario forniti dall'utente, non massimali normativi.
+    # In assenza di CAPEX ammissibile dichiarato non stimiamo un contributo.
+    if not math.isfinite(capex_total) or capex_total < 0:
+        raise ValueError("CAPEX totale non valido")
+    eligible = None if eligible_capex_eur is None else float(eligible_capex_eur)
+    ceiling = None if grant_ceiling_eur is None else float(grant_ceiling_eur)
+    if eligible is not None and (not math.isfinite(eligible) or not 0 <= eligible <= capex_total):
+        raise ValueError("CAPEX ammissibile deve essere tra zero e CAPEX totale")
+    if ceiling is not None and (not math.isfinite(ceiling) or ceiling < 0):
+        raise ValueError("Massimale contributo non valido")
+    pnrr_grant = (eligible or 0.0) * _pnrr_pct / 100.0
+    if ceiling is not None:
+        pnrr_grant = min(pnrr_grant, ceiling)
     capex_net = capex_total - pnrr_grant
     capex_debt = capex_net * float(leverage_pct) / 100.0
     capex_equity = capex_net - capex_debt
@@ -329,6 +350,9 @@ def build_business_plan(
         npv_project=npv_project,
         payback_years=payback,
         discount_rate_pct=float(discount_rate_pct),
+        eligible_capex_eur=eligible,
+        grant_ceiling_eur=ceiling,
+        pnrr_quota_pct=_pnrr_pct,
     )
 
 

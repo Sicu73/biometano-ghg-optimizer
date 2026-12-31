@@ -17,6 +17,9 @@ from __future__ import annotations
 
 import os
 import sqlite3
+import uuid
+from math import isfinite
+from core.validators import validate_daily_entry
 from datetime import date, datetime, timezone
 
 from core.daily_model import DailyEntry
@@ -28,31 +31,36 @@ _DEFAULT_DB_DIR = os.path.normpath(
 _DEFAULT_DB_PATH = os.path.join(_DEFAULT_DB_DIR, "metaniq_daily.db")
 
 
-def _resolve_tenant(tenant_id: str | None) -> str | None:
-    """Auto-fill tenant_id da current_user se non passato. None se demo mode."""
-    if tenant_id is not None:
-        return tenant_id
-    try:
-        from core.auth import current_user, is_demo_mode
-        if is_demo_mode():
-            return None
-        u = current_user()
-        if u:
-            return u.tenant_id
-    except Exception:
-        pass
-    return None
+def _resolve_tenant(tenant_id: str | None, path: str | None = None) -> str:
+    """Fail closed: authoritative identity and isolated demo."""
+    from core.auth import current_user, is_demo_mode
+    if is_demo_mode() is True:
+        import streamlit as st
+        from streamlit.runtime.scriptrunner import get_script_run_ctx
+        if get_script_run_ctx(suppress_warning=True) is None:
+            raise PermissionError("Demo disponibile solo in una sessione isolata")
+        demo_tenant = st.session_state.get("_daily_demo_tenant")
+        if not demo_tenant:
+            demo_tenant = "demo-" + uuid.uuid4().hex
+            st.session_state["_daily_demo_tenant"] = demo_tenant
+        if tenant_id is not None and tenant_id != demo_tenant:
+            raise PermissionError("Tenant non autorizzato")
+        return demo_tenant
+    user = current_user()
+    if not user or not user.is_active or not user.tenant_id:
+        raise PermissionError("Autenticazione richiesta per i dati giornalieri")
+    if tenant_id is not None and tenant_id != user.tenant_id:
+        raise PermissionError("Tenant non autorizzato")
+    if "::" in user.tenant_id:
+        raise PermissionError("Identificativo tenant non valido")
+    return user.tenant_id
 
 
-def _ns(plant_id: str, tenant_id: str | None) -> str:
-    """Namespace plant_id con tenant_id per multi-tenancy.
-
-    Backward compat: se tenant_id=None (demo mode o legacy chiamate),
-    restituisce plant_id invariato → dati legacy continuano a funzionare.
-    """
-    if tenant_id:
-        return f"t::{tenant_id}::{plant_id}"
-    return plant_id
+def _ns(plant_id: str, tenant_id: str) -> str:
+    """Never use the old shared, unscoped namespace."""
+    if not tenant_id:
+        raise PermissionError("Tenant richiesto")
+    return f"t::{tenant_id}::{plant_id}"
 
 
 def _ensure_dir(path: str) -> None:
@@ -69,7 +77,11 @@ def _connect(path: str) -> sqlite3.Connection:
 
 
 def init_db(path: str | None = None) -> str:
-    """Inizializza lo schema (idempotente). Ritorna il path effettivo."""
+    """Inizializza lo schema (idempotente). Ritorna il path effettivo.
+
+    I record legacy senza namespace restano intatti: richiedono una migrazione
+    autorizzata con mappatura proprietario/impianto prima di essere visibili.
+    """
     db_path = path or _DEFAULT_DB_PATH
     with _connect(db_path) as conn:
         conn.executescript(
@@ -103,14 +115,17 @@ def init_db(path: str | None = None) -> str:
             """
         )
         conn.commit()
-        try:
-            conn.execute("ALTER TABLE daily_hours ADD COLUMN remi_vb REAL DEFAULT 0.0")
-            conn.execute("ALTER TABLE daily_hours ADD COLUMN remi_e REAL DEFAULT 0.0")
-            conn.execute("ALTER TABLE daily_hours ADD COLUMN remi_qb_max REAL DEFAULT 0.0")
-            conn.execute("ALTER TABLE daily_hours ADD COLUMN remi_pci REAL DEFAULT 0.0")
-            conn.execute("ALTER TABLE daily_hours ADD COLUMN remi_rho REAL DEFAULT 0.0")
-        except sqlite3.OperationalError:
-            pass
+        # Inspect the actual schema so a partially migrated database can recover.
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(daily_hours)")}
+        additions = {
+            "remi_vb": "REAL DEFAULT 0.0", "remi_e": "REAL DEFAULT 0.0",
+            "remi_qb_max": "REAL DEFAULT 0.0", "remi_pci": "REAL DEFAULT 0.0",
+            "remi_rho": "REAL DEFAULT 0.0", "notes": "TEXT DEFAULT ''",
+            "remi_e_measured": "INTEGER DEFAULT NULL",
+        }
+        for column, definition in additions.items():
+            if column not in columns:
+                conn.execute(f"ALTER TABLE daily_hours ADD COLUMN {column} {definition}")
     return db_path
 
 
@@ -128,7 +143,26 @@ def save_month(year: int, month: int, daily_entries: list[DailyEntry],
     da `core.auth.current_user().tenant_id`. In demo_mode, tenant_id=None →
     legacy behavior (no namespace) per backward-compat.
     """
-    tenant_id = _resolve_tenant(tenant_id)
+    date(year, month, 1)
+    entries = list(daily_entries or [])
+    seen = set()
+    for entry in entries:
+        ok, errors, _ = validate_daily_entry(entry.date, entry.feedstocks)
+        if not ok:
+            raise ValueError("; ".join(errors))
+        if (entry.date.year, entry.date.month) != (year, month):
+            raise ValueError("Data fuori dal mese richiesto")
+        if entry.date in seen:
+            raise ValueError("Data giornaliera duplicata")
+        seen.add(entry.date)
+        hours = float(entry.hours_per_day)
+        if not isfinite(hours) or not 0 <= hours <= 24:
+            raise ValueError("Ore fuori intervallo [0, 24]")
+        for key in ("remi_vb", "remi_e", "remi_qb_max", "remi_pci", "remi_rho"):
+            value = getattr(entry, key, None)
+            if value is not None and (isinstance(value, bool) or not isfinite(float(value)) or float(value) < 0):
+                raise ValueError(f"{key}: misura non valida")
+    tenant_id = _resolve_tenant(tenant_id, path)
     plant_id = _ns(plant_id, tenant_id)
     db_path = init_db(path)
     now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -148,20 +182,20 @@ def save_month(year: int, month: int, daily_entries: list[DailyEntry],
             "AND date >= ? AND date <= ?",
             (plant_id, first, last),
         )
-        for entry in (daily_entries or []):
+        for entry in entries:
             d_iso = entry.date.isoformat()
-            hours = float(getattr(entry, "hours_per_day", 24.0) or 24.0)
-            hours = max(0.0, min(24.0, hours))
+            hours = float(entry.hours_per_day)
             conn.execute(
                 "INSERT OR REPLACE INTO daily_hours "
-                "(plant_id, date, hours_per_day, remi_vb, remi_e, remi_qb_max, remi_pci, remi_rho) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "(plant_id, date, hours_per_day, remi_vb, remi_e, remi_qb_max, remi_pci, remi_rho, notes, remi_e_measured) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (plant_id, d_iso, hours,
                  float(getattr(entry, "remi_vb", 0.0) or 0.0),
                  float(getattr(entry, "remi_e", 0.0) or 0.0),
                  float(getattr(entry, "remi_qb_max", 0.0) or 0.0),
                  float(getattr(entry, "remi_pci", 0.0) or 0.0),
-                 float(getattr(entry, "remi_rho", 0.0) or 0.0)),
+                 float(getattr(entry, "remi_rho", 0.0) or 0.0),
+                 str(entry.notes or ""), entry.remi_e_measured),
             )
             for fname, qty in (entry.feedstocks or {}).items():
                 if qty is None:
@@ -198,7 +232,7 @@ def load_month(year: int, month: int, plant_id: str = "default",
 
     Multi-tenancy: vedi save_month.
     """
-    tenant_id = _resolve_tenant(tenant_id)
+    tenant_id = _resolve_tenant(tenant_id, path)
     plant_id = _ns(plant_id, tenant_id)
     db_path = init_db(path)
     first = f"{year:04d}-{month:02d}-01"
@@ -220,7 +254,7 @@ def load_month(year: int, month: int, plant_id: str = "default",
             if notes:
                 notes_by_day[d_iso] = str(notes)
         cur_h = conn.execute(
-            "SELECT date, hours_per_day, remi_vb, remi_e, remi_qb_max, remi_pci, remi_rho FROM daily_hours WHERE plant_id = ? "
+            "SELECT date, hours_per_day, remi_vb, remi_e, remi_qb_max, remi_pci, remi_rho, notes, remi_e_measured FROM daily_hours WHERE plant_id = ? "
             "AND date >= ? AND date <= ?",
             (plant_id, first, last),
         )
@@ -228,12 +262,15 @@ def load_month(year: int, month: int, plant_id: str = "default",
         for row in cur_h.fetchall():
             d_iso = row[0]
             hours_by_day[d_iso] = float(row[1])
+            if row[7]:
+                notes_by_day[d_iso] = str(row[7])
             remi_by_day[d_iso] = {
                 "remi_vb": float(row[2]) if row[2] is not None else 0.0,
                 "remi_e": float(row[3]) if row[3] is not None else 0.0,
                 "remi_qb_max": float(row[4]) if row[4] is not None else 0.0,
                 "remi_pci": float(row[5]) if row[5] is not None else 0.0,
                 "remi_rho": float(row[6]) if row[6] is not None else 0.0,
+                "remi_e_measured": bool(row[8]) if row[8] is not None else None,
             }
 
     # Giorni con SOLA lettura REMI (Vb/E > 0) ma senza biomasse: sono scritti
@@ -243,7 +280,9 @@ def load_month(year: int, month: int, plant_id: str = "default",
     # (giorni realmente vuoti — cfr. test_persistence_empty_days).
     extra_remi_days = {
         d for d, rm in remi_by_day.items()
-        if d not in rows and (rm.get("remi_vb", 0.0) > 0.0 or rm.get("remi_e", 0.0) > 0.0)
+        if d not in rows and (any(rm.get(k, 0.0) > 0.0 for k in ("remi_vb", "remi_e", "remi_qb_max", "remi_pci", "remi_rho"))
+                                or rm.get("remi_e_measured") is True
+                                or hours_by_day.get(d, 24.0) != 24.0 or bool(notes_by_day.get(d)))
     }
 
     entries: list[DailyEntry] = []
@@ -263,6 +302,7 @@ def load_month(year: int, month: int, plant_id: str = "default",
             remi_qb_max=rm.get("remi_qb_max", 0.0),
             remi_pci=rm.get("remi_pci", 0.0),
             remi_rho=rm.get("remi_rho", 0.0),
+            remi_e_measured=rm.get("remi_e_measured"),
         ))
     return entries
 
@@ -274,7 +314,7 @@ def list_saved_months(plant_id: str = "default",
 
     Multi-tenancy: vedi save_month.
     """
-    tenant_id = _resolve_tenant(tenant_id)
+    tenant_id = _resolve_tenant(tenant_id, path)
     plant_id = _ns(plant_id, tenant_id)
     db_path = init_db(path)
     out: list[tuple[int, int]] = []
@@ -295,7 +335,7 @@ def delete_month(year: int, month: int, plant_id: str = "default",
 
     Multi-tenancy: vedi save_month.
     """
-    tenant_id = _resolve_tenant(tenant_id)
+    tenant_id = _resolve_tenant(tenant_id, path)
     plant_id = _ns(plant_id, tenant_id)
     db_path = init_db(path)
     first = f"{year:04d}-{month:02d}-01"

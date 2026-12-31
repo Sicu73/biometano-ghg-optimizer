@@ -47,8 +47,8 @@
       "applicato_in_app": true,
       "ultima_revisione": "2026-04-25",
       "valori_chiave": {
-        "soglia_saving_biometano_nuovi_dal_20_11_2023_pct": 80,
-        "soglia_saving_esistenti_lt_10mw_primi_15a_pct": 70,
+        "soglia_saving_biometano_dm2022_altri_usi_pct": 80,
+        "soglia_saving_biometano_dm2022_rete_pct": 80,
         "soglia_saving_trasporti_pct": 65,
         "soglia_saving_chp_pct": 80,
         "comparator_chp_mix_eu_gco2_mj": 183,
@@ -84,8 +84,8 @@
       "valori_chiave": {
         "soglie_e_comparatori": "Allineate a RED III (vedi voce red_iii)"
       },
-      "fonte_url": "https://www.gazzettaufficiale.it/eli/id/2026/01/20/26G00005/sg",
-      "note": "D.Lgs. 9 gennaio 2026, n. 5 — pubblicato in GU n. 15 del 20/01/2026, entrato in vigore il 04/02/2026. Recepisce la Direttiva (UE) 2023/2413 (RED III). Soglie aggiornate in END_USE_THRESHOLDS e COMPARATOR_BY_END_USE."
+      "fonte_url": "https://www.gazzettaufficiale.it/eli/id/2026/01/20/26G00018/sg",
+      "note": "D.Lgs. 9 gennaio 2026, n. 5 — pubblicato in GU n. 15 del 20/01/2026, entrato in vigore il 04/02/2026. Recepisce la Direttiva (UE) 2023/2413 (RED III). Art. 20: art. 42 c.12 d-sexies, biometano rete elettricità/calore/raffrescamento almeno 80%; esistenti <10 MW non applicabile a biometano DM 2022."
     },
     {
       "id": "dm_biometano_2018",

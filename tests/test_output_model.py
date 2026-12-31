@@ -396,3 +396,20 @@ class TestOutputModelExplanations:
         from output.output_builder import build_output_model
         result = build_output_model(_make_minimal_ctx())
         assert "RED III" in result["explanations"]["regulatory_basis"]
+
+
+def test_explicit_export_components_and_zero_net():
+    from output.output_builder import build_output_model
+    model = build_output_model({
+        "scenario_name": "scenario verificato",
+        "tot_mwh_netti": 0.0, "tot_mwh": 99,
+        "active_feeds": ["X"], "FEEDSTOCK_DB": {"X": {"eec": 5, "etd": 1, "esca": 2, "e_l": 4}},
+        "ep_total": 7, "emission_overrides": {"X": {"ep": 0, "extra": 3}},
+        "discount_rate_pct": 9.5,
+    })
+    assert model["metadata"]["scenario_name"] == "scenario verificato"
+    assert model["calculation_summary"]["tot_mwh"] == 0
+    assert model["business_plan_summary"]["discount_rate_pct"] == 9.5
+    row = model["ghg_table"][0]
+    assert row["ep"] == 0 and row["e_l"] == 4 and row["extra_credits"] == 3
+    assert row["e_total"] == pytest.approx(5)

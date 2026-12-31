@@ -234,3 +234,32 @@ class TestExportsUseOutputModel:
         model = _make_output_model()
         csv_result = build_csv_from_output(model, sheet="monthly")
         assert isinstance(csv_result, bytes) and len(csv_result) > 0
+
+
+def test_csv_preserves_land_use_and_wacc():
+    from export.csv_export import build_csv_from_output
+    m = _make_output_model()
+    m["ghg_table"][0].update(ep=0, e_l=4, extra_credits=3)
+    m["business_plan_summary"] = {"discount_rate_pct": 9.5}
+    ghg = build_csv_from_output(m, "ghg").decode("utf-8-sig")
+    bp = build_csv_from_output(m, "business_plan").decode("utf-8-sig")
+    assert "e_l (gCO2/MJ)" in ghg and "Crediti extra" in ghg
+    assert "WACC (%)" in bp and "9,5" in bp
+
+
+def test_excel_live_formula_keeps_zero_ep_and_luc():
+    import openpyxl
+    from excel_export import _build_database
+    ws = openpyxl.Workbook().active
+    _build_database(ws, {
+        "active_feeds": ["X", "Y"],
+        "FEEDSTOCK_DB": {
+            "X": {"yield": 100, "eec": 5, "esca": 2, "etd": 1, "e_l": 4},
+            "Y": {"yield": 80, "eec": 5, "esca": 0, "etd": 1, "e_l": 2},
+        },
+        "emission_overrides": {"X": {"ep": 0, "extra": 3}},
+    })
+    assert ws["B6"].value == 0
+    assert ws["C6"].value.startswith("=")
+    assert ws["B10"].value == 4 and ws["B11"].value == 3
+    assert ws["B7"].value == "=B3-B4+B5+B6+B10-B11"

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-dossier_conformita.py — Dossier di conformità OdC (RINA/SGS/ISCC) per Metan.iQ.
+dossier_conformita.py — Dossier tecnico di simulazione OdC (RINA/SGS/ISCC) per Metan.iQ.
 
 Genera un PDF autoportante che, per OGNI biomassa del FEEDSTOCK_DB, dichiara:
   - fattore emissivo eec [gCO2eq/MJ] e tier di difendibilità (A/B/C/D)
@@ -8,7 +8,7 @@ Genera un PDF autoportante che, per OGNI biomassa del FEEDSTOCK_DB, dichiara:
   - classificazione Annex IX RED III
   - fonte normativa del valore (src)
 
-Più il quadro normativo applicato (formula GHG RED III All. V Parte C,
+Più il quadro normativo applicato (formula GHG RED III All. VI Parte B,
 comparatori FFC, soglie saving, GWP) e la legenda dei tier.
 
 Obiettivo: rendere ogni valore difendibile per costruzione in sede di audit.
@@ -102,21 +102,21 @@ def build_conformity_dossier(feedstock_db: dict, *, lang: str = "it",
         buf, pagesize=A4,
         leftMargin=16 * mm, rightMargin=16 * mm,
         topMargin=14 * mm, bottomMargin=14 * mm,
-        title=_T(lang, "Dossier di conformità — Metan.iQ",
-                 "Conformity dossier — Metan.iQ"),
+        title=_T(lang, "Dossier tecnico di simulazione — Metan.iQ",
+                 "Technical simulation dossier — Metan.iQ"),
     )
     CONTENT_W = doc.width
     flow = []
 
     # ---- Header banner ----
     hdr = Table([[Paragraph(
-        _T(lang, "// DOSSIER DI CONFORMITÀ · UNI/TS 11567:2024 · RED III",
-           "// CONFORMITY DOSSIER · UNI/TS 11567:2024 · RED III"), s["eyebrow"])],
+        _T(lang, "// DOSSIER TECNICO DI SIMULAZIONE · UNI/TS 11567:2024 · RED III",
+           "// TECHNICAL SIMULATION DOSSIER · UNI/TS 11567:2024 · RED III"), s["eyebrow"])],
         [Paragraph(_T(lang, "Fattori emissivi e rese biomasse",
                       "Emission factors & feedstock yields"), s["title"])],
         [Paragraph(_T(lang,
-            "Tracciabilità e difendibilità dei valori per audit Organismo di Certificazione",
-            "Traceability and defendability of values for Certification Body audit"),
+            "Fonti e ipotesi da verificare con Organismo di Certificazione",
+            "Sources and assumptions requiring Certification Body verification"),
             s["sub"])]],
         colWidths=[CONTENT_W])
     hdr.setStyle(TableStyle([
@@ -140,9 +140,9 @@ def build_conformity_dossier(feedstock_db: dict, *, lang: str = "it",
          Paragraph(date_str, s["cell"]),
          Paragraph(_T(lang, "Manure credit", "Manure credit"), s["cellb"]),
          Paragraph(_T(lang,
-            "ATTIVO (dichiarazioni baseline disponibili)" if manure_credit_declared
+            "IPOTESI ATTIVA (dichiarazioni non verificate)" if manure_credit_declared
             else "DISATTIVO (valori standard conservativi)",
-            "ENABLED (baseline declarations available)" if manure_credit_declared
+            "ASSUMPTION ENABLED (declarations not verified)" if manure_credit_declared
             else "DISABLED (conservative standard values)"), s["cell"])],
     ]
     t_anag = Table(anag, colWidths=[CONTENT_W * 0.16, CONTENT_W * 0.34,
@@ -159,22 +159,25 @@ def build_conformity_dossier(feedstock_db: dict, *, lang: str = "it",
     flow.append(t_anag)
     flow.append(Spacer(1, 5 * mm))
 
-    # ---- Quadro normativo ----
-    flow.append(Paragraph(_T(lang, "1. Quadro normativo applicato",
-                             "1. Regulatory framework applied"), s["h2"]))
     flow.append(Paragraph(_T(lang,
-        "Formula GHG (RED III All. V Parte C): "
+        "SIMULAZIONE — la conformità non è valutabile senza verifiche documentali: partite, titolo, ammissibilità, basi energetiche, stoccaggio e off-gas.",
+        "SIMULATION — conformity cannot be assessed without evidence of consignments, permit, eligibility, energy bases, storage and off-gas."), s["body"]))
+    # ---- Quadro normativo ----
+    flow.append(Paragraph(_T(lang, "1. Riferimenti normativi da verificare",
+                             "1. Regulatory references to verify"), s["h2"]))
+    flow.append(Paragraph(_T(lang,
+        "Formula GHG (RED III All. VI Parte B): "
         "<b>e_total = eec + e_l + e_td + e_p - e_sca - crediti</b> [gCO2eq/MJ]. "
-        "Comparatori fossili (FFC): rete/calore <b>80</b>, trasporto <b>94</b>, "
-        "CHP mix UE <b>183</b>. Soglie saving GHG: rete/calore <b>80%</b> "
-        "(nuovi impianti), trasporto 65%, CHP 80%. GWP (Reg. UE 2022/996): "
-        "CH4 28, N2O 265. Rese da UNI/TS Prosp. A.1/A.3; eec standard da Prosp. A.5.",
-        "GHG formula (RED III Annex V Part C): "
+        "Comparatori fossili (FFC): rete/calore <b>80</b> (MJ calore), trasporti compresso <b>94</b> (MJ biometano). "
+        "Soglie saving GHG: rete/calore <b>80%</b> "
+        "(DM 2022 altri usi), trasporto 65%. GWP (Reg. UE 2022/996): "
+        "CH4 28, N2O 265. Rese e fattori: fonte, base energetica e applicabilità da verificare per ciascuna matrice.",
+        "GHG formula (RED III Annex VI Part B): "
         "<b>e_total = eec + e_l + e_td + e_p - e_sca - credits</b> [gCO2eq/MJ]. "
-        "Fossil comparators (FFC): grid/heat <b>80</b>, transport <b>94</b>, "
-        "EU-mix CHP <b>183</b>. GHG saving thresholds: grid/heat <b>80%</b> "
-        "(new plants), transport 65%, CHP 80%. GWP (Reg. EU 2022/996): "
-        "CH4 28, N2O 265. Yields from UNI/TS A.1/A.3; standard eec from A.5."),
+        "Fossil comparators (FFC): grid/heat <b>80</b> (MJ heat), compressed transport <b>94</b> (MJ biomethane). "
+        "GHG saving thresholds: grid/heat <b>80%</b> "
+        "(DM 2022 other uses), transport 65%. GWP (Reg. EU 2022/996): "
+        "CH4 28, N2O 265. Yields and factors: source, energy basis and applicability require verification."),
         s["body"]))
 
     # ---- Legenda tier ----
@@ -188,14 +191,14 @@ def build_conformity_dossier(feedstock_db: dict, *, lang: str = "it",
     legend_data = [
         ("A", _T(lang, "Default normativo (UNI/TS A.5 / RED III All. V-VI)",
                  "Regulatory default (UNI/TS A.5 / RED III Annex V-VI)"),
-         _T(lang, "È la norma: non contestabile.", "It is the rule: non-contestable.")),
+         _T(lang, "Verificare percorso, unità e condizioni di applicabilità.", "Verify the pathway, unit and applicability.")),
         ("B", _T(lang, "Zero da regola: residuo/rifiuto Annex IX (eec=0 fino a raccolta)",
                  "Zero by rule: residue/waste Annex IX (eec=0 up to collection)"),
          _T(lang, "Regola RED III esplicita.", "Explicit RED III rule.")),
         ("C", _T(lang, "Stima conservativa da letteratura JEC v5/KTBL (eec>0)",
                  "Conservative literature estimate JEC v5/KTBL (eec>0)"),
-         _T(lang, "A sfavore dell'operatore -> nessun motivo di contestazione.",
-            "Against the operator -> no reason to contest.")),
+         _T(lang, "Stima da documentare; il segno positivo non prova prudenza.",
+            "Estimate requiring evidence; positive sign does not prove conservatism.")),
         ("D", _T(lang, "Credito da stoccaggio (manure credit, eec<0)",
                  "Storage credit (manure credit, eec<0)"),
          _T(lang, "Richiede dichiarazione baseline del fornitore (RED III All. VI).",
@@ -292,14 +295,14 @@ def build_conformity_dossier(feedstock_db: dict, *, lang: str = "it",
            "the credit is covered by the certification."),
         _T(lang,
            "Colture dedicate (food/feed): e_l (Land Use Change) = 0 richiede "
-           "dichiarazione no-LUC NUTS-2 del fornitore (RED III All. V; Reg. UE 2022/996).",
+           "verifica documentata del cambiamento d’uso del suolo; la provenienza NUTS-2 non basta.",
            "Dedicated crops (food/feed): e_l (Land Use Change) = 0 requires the "
-           "supplier's no-LUC NUTS-2 declaration (RED III Annex V; Reg. EU 2022/996)."),
+           "documented land-use-change assessment; NUTS-2 origin alone is insufficient."),
         _T(lang,
            "Residui/sottoprodotti/rifiuti Annex IX: eec=0 fino alla raccolta "
-           "(RED III All. V Parte C). Valori eec>0 indicati sono cautelativi.",
+           "(RED III All. VI Parte B). I valori positivi non dimostrano automaticamente prudenza.",
            "Residues/by-products/wastes Annex IX: eec=0 up to collection "
-           "(RED III Annex V Part C). Any eec>0 shown is precautionary."),
+           "(RED III Annex VI Part B). Positive values alone do not prove conservatism."),
         _T(lang,
            "I valori di letteratura (JEC WTT v5, KTBL) sono la base scientifica dei "
            "default RED; per l'audit possono essere sostituiti da valori reali "

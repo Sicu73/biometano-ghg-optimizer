@@ -31,7 +31,7 @@ import re
 import sqlite3
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Optional
 
@@ -63,6 +63,7 @@ class User:
     is_active: bool = True
     email_verified: bool = False
     created_at: str | None = None
+    stripe_subscription_id: str | None = None
 
 
 # ============================================================================
@@ -101,9 +102,19 @@ def init_db() -> None:
                 is_active INTEGER NOT NULL DEFAULT 1,
                 email_verified INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL DEFAULT (datetime('now')),
-                last_login_at TEXT
+                last_login_at TEXT,
+                session_version INTEGER NOT NULL DEFAULT 0
             )
         """)
+        # Existing installations require the same revocation counter.
+        columns = {row[1] for row in c.execute("PRAGMA table_info(users)")}
+        if "session_version" not in columns:
+            try:
+                c.execute("ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 0")
+            except sqlite3.OperationalError:
+                # A concurrent bootstrap may already have applied this migration.
+                if "session_version" not in {row[1] for row in c.execute("PRAGMA table_info(users)")}:
+                    raise
         c.execute("CREATE INDEX IF NOT EXISTS idx_users_email ON users(email)")
         c.execute("CREATE INDEX IF NOT EXISTS idx_users_tenant ON users(tenant_id)")
 
@@ -144,7 +155,7 @@ def _jwt_secret() -> str:
     debole è fatale: con HS256 chi conosce il secret forgia token arbitrari
     e impersona qualsiasi utente. Quindi secret reale obbligatorio (>=32
     byte, non placeholder), altrimenti RuntimeError bloccante.
-    Il fallback dev è tollerato SOLO in demo_mode (auth disabilitata).
+    Non viene usato alcun fallback insicuro, neppure in demo.
     """
     s = ""
     try:
@@ -155,36 +166,30 @@ def _jwt_secret() -> str:
     if not s:
         s = os.environ.get("METANIQ_JWT_SECRET", "")
 
-    if s and s not in _INSECURE_JWT_SECRETS and len(s) >= _JWT_SECRET_MIN_LEN:
+    if s and s not in _INSECURE_JWT_SECRETS and len(s.encode("utf-8")) >= _JWT_SECRET_MIN_LEN:
         return s
 
-    # Nessun secret valido: in produzione è errore bloccante, non fallback.
-    if not is_demo_mode():
-        raise RuntimeError(
-            "jwt_secret mancante o debole: in produzione (demo_mode=false) "
-            "imposta [auth].jwt_secret (>=32 byte random) in .streamlit/secrets.toml "
-            "oppure la variabile d'ambiente METANIQ_JWT_SECRET. "
-            "Fallback insicuro disabilitato per impedire la forgia dei token."
-        )
-    # Dev/demo: auth disabilitata, fallback tollerato.
-    return s or "dev-insecure-secret-CHANGE-ME"
+    raise RuntimeError("jwt_secret mancante o debole: serve un secret casuale di almeno 32 caratteri.")
 
 
-def _encode_token(user_id: str) -> str:
+def _encode_token(user_id: str, session_version: int = 0) -> str:
     import jwt
-    payload = {
-        "sub": user_id,
-        "iat": datetime.utcnow().timestamp(),
-        "exp": (datetime.utcnow() + timedelta(days=_JWT_TTL_DAYS)).timestamp(),
-    }
+    now = datetime.now(timezone.utc)
+    payload = {"sub": user_id, "iat": now.timestamp(),
+               "exp": (now + timedelta(days=_JWT_TTL_DAYS)).timestamp(),
+               "sv": session_version}
     return jwt.encode(payload, _jwt_secret(), algorithm=_JWT_ALGO)
 
 
-def _decode_token(token: str) -> Optional[str]:
+def _decode_token(token: str) -> Optional[tuple[str, int]]:
     try:
         import jwt
-        payload = jwt.decode(token, _jwt_secret(), algorithms=[_JWT_ALGO])
-        return str(payload.get("sub", ""))
+        payload = jwt.decode(token, _jwt_secret(), algorithms=[_JWT_ALGO],
+                             options={"require": ["sub", "iat", "exp", "sv"]})
+        subject, version = payload["sub"], payload["sv"]
+        if not isinstance(subject, str) or not subject or type(version) is not int:
+            return None
+        return subject, version
     except Exception:
         return None
 
@@ -193,18 +198,12 @@ def _decode_token(token: str) -> Optional[str]:
 # DEMO MODE
 # ============================================================================
 def is_demo_mode() -> bool:
-    """True se l'auth è disabilitata (default).
-
-    Per attivare il gate auth in produzione, set in `.streamlit/secrets.toml`:
-        [auth]
-        demo_mode = false
-    """
+    """Demo must be explicitly configured: missing/invalid settings fail closed."""
     try:
         import streamlit as st
-        v = st.secrets.get("auth", {}).get("demo_mode", True)
-        return bool(v)
+        return st.secrets.get("auth", {}).get("demo_mode", False) is True
     except Exception:
-        return True
+        return False
 
 
 # ============================================================================
@@ -220,6 +219,8 @@ def _validate_email(email: str) -> str:
 def _validate_password(password: str) -> None:
     if len(password) < 8:
         raise ValueError("Password deve essere almeno 8 caratteri")
+    if len(password.encode("utf-8")) > 72:
+        raise ValueError("Password troppo lunga (max 72 byte UTF-8)")
 
 
 def signup(email: str, password: str,
@@ -267,7 +268,7 @@ def login(email: str, password: str) -> str:
     if not _verify_password(password, row["password_hash"]):
         raise ValueError("Credenziali non valide")
     user = _row_to_user(row)
-    token = _encode_token(user.id)
+    token = _encode_token(user.id, int(row["session_version"]))
     with _conn() as c:
         c.execute("UPDATE users SET last_login_at = datetime('now') WHERE id = ?",
                   (user.id,))
@@ -298,40 +299,46 @@ def logout() -> None:
                 pass
         st.session_state.pop("_user", None)
         st.session_state.pop("_jwt", None)
+        st.session_state.pop("_dl_unlocked", None)
+        st.session_state.pop("_dl_identity", None)
     except Exception:
         pass
 
 
 def current_user() -> User | None:
+    """Revalidate signature, expiration, active account and revocation on every call."""
     try:
         import streamlit as st
-        u = st.session_state.get("_user")
-        if isinstance(u, User):
-            return u
-        # Hydrate da JWT se presente
         token = st.session_state.get("_jwt")
-        if token:
-            uid = _decode_token(token)
-            if uid:
-                row = _fetch_by_id(uid)
-                if row:
-                    u = _row_to_user(row)
-                    st.session_state["_user"] = u
-                    return u
+        decoded = _decode_token(token) if token else None
+        if decoded:
+            uid, version = decoded
+            row = _fetch_by_id(uid)
+            if row and row["is_active"] and int(row["session_version"]) == version:
+                user = _row_to_user(row)
+                st.session_state["_user"] = user
+                return user
+        st.session_state.pop("_user", None)
+        st.session_state.pop("_jwt", None)
+        st.session_state.pop("_dl_unlocked", None)
+        st.session_state.pop("_dl_identity", None)
     except Exception:
         pass
     return None
 
 
 def change_password(user_id: str, old_password: str, new_password: str) -> bool:
+    actor = current_user()
+    if actor is None or actor.id != user_id:
+        return False
     init_db()
     _validate_password(new_password)
     with _conn() as c:
-        row = c.execute("SELECT password_hash, tenant_id FROM users WHERE id = ?",
+        row = c.execute("SELECT password_hash, tenant_id FROM users WHERE id = ? AND is_active = 1",
                         (user_id,)).fetchone()
         if not row or not _verify_password(old_password, row["password_hash"]):
             return False
-        c.execute("UPDATE users SET password_hash = ? WHERE id = ?",
+        c.execute("UPDATE users SET password_hash = ?, session_version = session_version + 1 WHERE id = ?",
                   (_hash_password(new_password), user_id))
     try:
         from core.audit import log as audit_log
@@ -342,6 +349,13 @@ def change_password(user_id: str, old_password: str, new_password: str) -> bool:
 
 
 def delete_account(user_id: str, hard: bool = False) -> None:
+    actor = current_user()
+    if actor is None or actor.id != user_id:
+        raise PermissionError("Account non autorizzato")
+    if hard:
+        raise PermissionError("Eliminazione definitiva: procedura amministrativa separata")
+    if actor.stripe_subscription_id:
+        raise ValueError("Gestire prima l’abbonamento attivo")
     init_db()
     with _conn() as c:
         row = c.execute("SELECT tenant_id FROM users WHERE id = ?", (user_id,)).fetchone()
@@ -350,7 +364,7 @@ def delete_account(user_id: str, hard: bool = False) -> None:
         if hard:
             c.execute("DELETE FROM users WHERE id = ?", (user_id,))
         else:
-            c.execute("UPDATE users SET is_active = 0 WHERE id = ?", (user_id,))
+            c.execute("UPDATE users SET is_active = 0, session_version = session_version + 1 WHERE id = ?", (user_id,))
     try:
         from core.audit import log as audit_log
         audit_log("account_deleted", user_id=user_id, tenant_id=row["tenant_id"],
@@ -376,8 +390,8 @@ def check_and_downgrade_expired_trials() -> int:
             (now_iso,)
         ).fetchall()
         for r in rows:
-            c.execute("UPDATE users SET plan='free', trial_ends_at=NULL WHERE id=?",
-                       (r["id"],))
+            c.execute("UPDATE users SET plan='free', trial_ends_at=NULL WHERE id=? AND plan='pro' "
+                      "AND stripe_subscription_id IS NULL AND trial_ends_at < ?", (r["id"], now_iso))
     if rows:
         try:
             from core.audit import log as audit_log
@@ -391,10 +405,13 @@ def check_and_downgrade_expired_trials() -> int:
 
 
 def list_users() -> list[User]:
-    """Solo per admin / debug."""
+    """Tenant-scoped: never list unrelated companies from a public session."""
+    actor = current_user()
+    if actor is None or actor.role != "admin":
+        raise PermissionError("Utente non autorizzato")
     init_db()
     with _conn() as c:
-        rows = c.execute("SELECT * FROM users ORDER BY created_at DESC").fetchall()
+        rows = c.execute("SELECT * FROM users WHERE tenant_id = ? ORDER BY created_at DESC", (actor.tenant_id,)).fetchall()
     return [_row_to_user(r) for r in rows]
 
 
@@ -409,6 +426,16 @@ def _fetch_by_id(user_id: str):
 def _row_to_user(row) -> User:
     if row is None:
         raise ValueError("User not found")
+    plan = row["plan"]
+    if plan == "pro" and row["trial_ends_at"] and not row["stripe_subscription_id"]:
+        try:
+            end = datetime.fromisoformat(row["trial_ends_at"].replace("Z", "+00:00"))
+            if end.tzinfo is None:
+                end = end.replace(tzinfo=timezone.utc)
+            if end <= datetime.now(timezone.utc):
+                plan = "free"
+        except (TypeError, ValueError):
+            plan = "free"
     return User(
         id=row["id"],
         email=row["email"],
@@ -416,9 +443,10 @@ def _row_to_user(row) -> User:
         company=row["company"],
         tenant_id=row["tenant_id"],
         role=row["role"],
-        plan=row["plan"],
+        plan=plan,
         trial_ends_at=row["trial_ends_at"],
         stripe_customer_id=row["stripe_customer_id"],
+        stripe_subscription_id=row["stripe_subscription_id"],
         is_active=bool(row["is_active"]),
         email_verified=bool(row["email_verified"]),
         created_at=row["created_at"],

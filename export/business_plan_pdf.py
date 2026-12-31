@@ -231,11 +231,15 @@ def build_business_plan_pdf(bp: Any, meta: dict | None = None) -> BytesIO:
         [T("Durata mutuo", "Loan duration"),
          f"{int(meta.get('loan_years', 0))} " + T("anni", "years"),
          T("WACC sconto", "Discount WACC"),
-         _pct(meta.get("discount_rate_pct", getattr(bp, "discount_rate_pct", 0)))],
+         _pct(getattr(bp, "discount_rate_pct", meta.get("discount_rate_pct", 0)))],
         [T("Inflazione OPEX", "OPEX inflation"),
          _pct(meta.get("inflation_pct", 0)),
          T("Quota PNRR", "PNRR share"),
-         _pct(meta.get("pnrr_pct", 0))],
+         _pct(getattr(bp, "pnrr_quota_pct", meta.get("pnrr_pct", 0)))],
+        [T("CAPEX ammissibile dichiarato", "Declared eligible CAPEX"),
+         "-" if getattr(bp, "eligible_capex_eur", None) is None else _meur(bp.eligible_capex_eur),
+         T("Massimale contributo dichiarato", "Declared grant ceiling"),
+         "-" if getattr(bp, "grant_ceiling_eur", None) is None else _meur(bp.grant_ceiling_eur)],
     ]
     pt = Table(param_rows, colWidths=[55 * mm, 60 * mm, 55 * mm, 60 * mm])
     pt.setStyle(TableStyle([

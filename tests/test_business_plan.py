@@ -135,7 +135,7 @@ class TestBusinessPlan:
                        capex_eur_per_smch=38_000,
                        opex_eur_per_smch_year=5_350)
         bp_no_pnrr = build_business_plan(**common, pnrr_quota_pct=0)
-        bp_pnrr40 = build_business_plan(**common, pnrr_quota_pct=40)
+        bp_pnrr40 = build_business_plan(**common, pnrr_quota_pct=40, eligible_capex_eur=9_500_000)
         assert bp_pnrr40.irr_project > bp_no_pnrr.irr_project
         assert bp_pnrr40.payback_years < bp_no_pnrr.payback_years
         # Grant = 40% di 9.5M = 3.8M
@@ -216,6 +216,7 @@ class TestStressScenarios:
             plant_smch=100, tariffa_eur_mwh=200,
             capex_eur_per_smch=30_000, opex_eur_per_smch_year=5_000,
             pnrr_quota_pct=100,
+            eligible_capex_eur=3_000_000,
         )
         assert bp.capex_debt == 0.0
         assert bp.capex_equity == 0.0
@@ -232,3 +233,15 @@ class TestStressScenarios:
         assert bp.capex_equity == bp.capex_total
         # Nessun interesse pagato
         assert all(r.interessi == 0.0 for r in bp.rows)
+
+
+def test_grant_requires_explicit_eligibility_and_ceiling():
+    kw = dict(plant_smch=100, tariffa_eur_mwh=100, capex_eur_per_smch=30_000,
+              opex_eur_per_smch_year=1000, pnrr_quota_pct=40)
+    assert build_business_plan(**kw).pnrr_grant == 0
+    bp = build_business_plan(**kw, eligible_capex_eur=1_000_000, grant_ceiling_eur=200_000)
+    assert bp.pnrr_grant == 200_000
+    assert bp.to_dict()["eligible_capex_eur"] == 1_000_000
+    assert bp.capex_debt + bp.capex_equity == pytest.approx(2_800_000)
+    with pytest.raises(ValueError):
+        build_business_plan(**kw, eligible_capex_eur=3_000_001)

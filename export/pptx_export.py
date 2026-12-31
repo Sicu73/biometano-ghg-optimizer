@@ -111,16 +111,20 @@ def build_metaniq_pptx(ctx: dict) -> io.BytesIO:
 
     # Estrazione Dati Base
     ghg_saving = ctx.get("saving_avg") or 0.0
-    mwh = ctx.get("tot_mwh_basis") or 0.0
+    mwh = ctx.get("tot_mwh_netti")
+    if mwh is None:
+        mwh = ctx.get("tot_mwh_basis", 0.0)
     rev = ctx.get("tot_revenue") or 0.0
-    taglia = ctx.get("plant_net_smch") or 300.0
+    taglia = ctx.get("plant_net_smch")
+    if taglia is None:
+        taglia = 0.0
     aux = ctx.get("aux_factor") or DEFAULT_AUX_FACTOR
     valid_months = ctx.get("valid_months") or 0
     # Soglia reale dal contesto (frazione 0-1 → %): 80% rete/calore, 65% trasporti.
     # Conformità = saving annuo pesato ≥ soglia. NON richiede 12/12 mesi:
     # un singolo mese sotto soglia non preclude se la media annua compensa
     # (coerente con slide "Piano di Produzione" e RED III All. V Parte C).
-    threshold_pct = float(ctx.get("ghg_threshold") or 0.80) * 100.0
+    threshold_pct = float(ctx.get("ghg_threshold", 0.80)) * 100.0
     compliant = ghg_saving >= threshold_pct
     
     # Dati BP
@@ -165,8 +169,8 @@ def build_metaniq_pptx(ctx: dict) -> io.BytesIO:
     add_background(s2)
     add_title(s2, "Executive Summary")
     
-    draw_kpi_card(s2, 0.5, 1.8, 3.8, 2.2, "SAVING GHG MEDIO", _fmt_num(ghg_saving, 1, '%'), color_value=C_SUCCESS if compliant else C_ERROR, subtitle=f"Soglia Minima: {_fmt_num(threshold_pct, 0, '%')}")
-    draw_kpi_card(s2, 4.75, 1.8, 3.8, 2.2, "CONFORMITÀ RED III", "IDONEO" if compliant else "NON IDONEO", color_value=C_SUCCESS if compliant else C_ERROR, subtitle=f"Mesi conformi: {valid_months}/12")
+    draw_kpi_card(s2, 0.5, 1.8, 3.8, 2.2, "SAVING GHG MEDIO", _fmt_num(ghg_saving, 1, '%'), color_value=C_SUCCESS if compliant else C_ERROR, subtitle=f"Soglia simulata: {_fmt_num(threshold_pct, 0, '%')}")
+    draw_kpi_card(s2, 4.75, 1.8, 3.8, 2.2, "CONFORMITÀ", "NON VALUTABILE", color_value=C_TEXT_MAIN, subtitle=f"Controlli simulati: {valid_months}/12")
     draw_kpi_card(s2, 9.0, 1.8, 3.8, 2.2, "ENERGIA IMMESSA", _fmt_num(mwh, 0, ' MWh/anno'), subtitle=f"Da {_fmt_num(taglia,0)} Sm³/h netti autorizzati")
     
     draw_kpi_card(s2, 0.5, 4.3, 5.9, 2.0, "RICAVI MEDI ANNUI", _fmt_num(rev, 0, ' €', ' '), subtitle="Include tariffa GSE e mercato")
@@ -251,9 +255,9 @@ def build_metaniq_pptx(ctx: dict) -> io.BytesIO:
     tf = tx.text_frame
     tf.word_wrap = True
     tf.add_paragraph().text = "Il Metan.iQ Solver verifica mensilmente il mix in ingresso."
-    tf.add_paragraph().text = f"Mesi Conformi dal punto di vista ambientale: {valid_months} su 12."
+    tf.add_paragraph().text = f"Mesi con controlli numerici simulati superati: {valid_months} su 12."
     tf.add_paragraph().text = ""
-    tf.add_paragraph().text = "Un mese non conforme NON preclude l'accesso agli incentivi qualora la media annuale compensi il deficit emissivo."
+    tf.add_paragraph().text = "La media annuale e le soglie simulate non attestano accesso agli incentivi."
     
     for i, para in enumerate(tf.paragraphs):
         para.font.size = Pt(20)
@@ -271,10 +275,10 @@ def build_metaniq_pptx(ctx: dict) -> io.BytesIO:
     tf.word_wrap = True
     
     if compliant:
-        conc_text = "FATTIBILITÀ CONFERMATA\n\nIl mix di biomasse analizzato rispetta pienamente la Direttiva RED III."
+        conc_text = "SOGLIA SIMULATA RAGGIUNTA\n\nConformità non valutabile senza evidenze indipendenti."
         tf.paragraphs[0].font.color.rgb = C_SUCCESS
     else:
-        conc_text = "ALLERTA RED III\n\nL'impianto supera i limiti di emissione.\nÈ obbligatorio ricalibrare il mix."
+        conc_text = "SOGLIA SIMULATA NON RAGGIUNTA\n\nRivedere i parametri del mix nella simulazione."
         tf.paragraphs[0].font.color.rgb = C_ERROR
 
     for i, line in enumerate(conc_text.split('\n')):
@@ -290,7 +294,7 @@ def build_metaniq_pptx(ctx: dict) -> io.BytesIO:
         tf = tx.text_frame
         tf.word_wrap = True
         p = tf.paragraphs[0]
-        p.text = "Metan.iQ Simulator | Riservato"
+        p.text = "Metan.iQ Simulator | Non certificazione | Riservato"
         p.font.size = Pt(11)
         p.font.color.rgb = C_TEXT_MUTED
         p.alignment = PP_ALIGN.RIGHT

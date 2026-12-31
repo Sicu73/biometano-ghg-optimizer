@@ -49,7 +49,7 @@ from core.constants import (  # noqa: E402
 import core.constants as _CONST
 _COMP_TRANSPORT = getattr(_CONST, "COMPARATOR_TRANSPORT_GCO2_MJ", 94.0)
 _THR_GRID_HEAT = getattr(_CONST, "SAVING_THRESHOLD_GRID_HEAT", 0.80)
-_THR_GRID_HEAT_EXISTING = getattr(_CONST, "SAVING_THRESHOLD_GRID_HEAT_EXISTING", 0.70)
+_THR_GRID_HEAT_EXISTING = _THR_GRID_HEAT
 _THR_TRANSPORT = getattr(_CONST, "SAVING_THRESHOLD_TRANSPORT", 0.65)
 
 # Fonte canonica del database biomasse: e' lo STESSO oggetto che app_mensile
@@ -74,16 +74,8 @@ DEFAULT_PLANT_NET_SMCH = 300.0
 # Fallback allineato alla fonte canonica (app_mensile): 3 voci, chiavi unicode.
 # Usato quando l'overwrite lazy non scatta (app_mensile a meta' caricamento
 # quando questo modulo viene importato). Tenere sincronizzato con app_mensile.
-COMPARATOR_BY_END_USE = {
-    "Elettricità/calore/immissione rete (nuovo ≥1/1/2026)": FOSSIL_COMPARATOR,
-    "Immissione rete/calore (esistente <10 MW, primi 15 anni)": FOSSIL_COMPARATOR,
-    "Trasporti (BioGNL/BioCNG)": _COMP_TRANSPORT,
-}
-END_USE_THRESHOLDS = {
-    "Elettricità/calore/immissione rete (nuovo ≥1/1/2026)": _THR_GRID_HEAT,
-    "Immissione rete/calore (esistente <10 MW, primi 15 anni)": _THR_GRID_HEAT_EXISTING,
-    "Trasporti (BioGNL/BioCNG)": _THR_TRANSPORT,
-}
+COMPARATOR_BY_END_USE = dict(_CONST.DM2022_COMPARATORS)
+END_USE_THRESHOLDS = dict(_CONST.DM2022_THRESHOLDS)
 EP_DIGESTATE: dict = {}
 EP_UPGRADING: dict = {}
 EP_OFFGAS: dict = {}

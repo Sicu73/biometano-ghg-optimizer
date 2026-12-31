@@ -15,6 +15,7 @@ API:
 """
 from __future__ import annotations
 
+from html import escape
 import streamlit as st
 
 from core import auth
@@ -138,7 +139,7 @@ def render_auth_gate() -> bool:
 
     st.caption("---")
     st.caption(
-        "🔒 Sistema sicuro · bcrypt + JWT · GDPR-compliant · © Carlo Sicurini 2026"
+        "🔒 Sistema sicuro · bcrypt + JWT · Privacy: consultare l’informativa · © Carlo Sicurini 2026"
     )
     return False
 
@@ -180,11 +181,11 @@ def render_account_widget() -> None:
                 <div style='font-size:0.65rem;color:#94A3B8;font-weight:700;
                      letter-spacing:1px;text-transform:uppercase;'>Account</div>
                 <div style='font-size:0.9rem;font-weight:700;color:#0F1F33;
-                     margin-top:4px;'>{u.full_name or u.email}</div>
-                <div style='font-size:0.75rem;color:#64748B;'>{u.email}</div>
+                     margin-top:4px;'>{escape(u.full_name or u.email)}</div>
+                <div style='font-size:0.75rem;color:#64748B;'>{escape(u.email)}</div>
                 <div style='font-size:0.7rem;color:#F59E0B;font-weight:700;
                      margin-top:4px;text-transform:uppercase;'>
-                     Plan: {u.plan}
+                     Plan: {escape(u.plan)}
                 </div>
                 {trial_badge}
             </div>
@@ -273,14 +274,17 @@ def _render_account_panel(u) -> None:
             st.error(f"Export error: {exc}")
 
     with st.expander("⚠️ Cancella account (irreversibile)"):
-        st.caption("Soft-delete: l'account viene disattivato ma i dati rimangono "
-                    "30 gg per recovery. Hard delete contatta il supporto.")
+        st.caption("Soft-delete: l'account viene disattivato. Per gestione o cancellazione dei dati contattare il supporto.")
         confirm = st.text_input("Digita 'ELIMINA' per confermare",
                                  key="del_confirm")
         if st.button("🗑️ Cancella il mio account", type="secondary",
                       width='stretch', key="del_btn"):
             if confirm == "ELIMINA":
-                auth.delete_account(u.id, hard=False)
+                try:
+                    auth.delete_account(u.id, hard=False)
+                except (ValueError, PermissionError) as exc:
+                    st.error(str(exc))
+                    return
                 auth.logout()
                 st.success("Account disattivato. Logout effettuato.")
                 st.rerun()

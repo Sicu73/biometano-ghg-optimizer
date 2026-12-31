@@ -101,7 +101,7 @@ def is_unlocked() -> bool:
         if _session().get(_SS_UNLOCKED):
             return True
     except Exception:
-        return True    # fuori da Streamlit non si blocca nulla
+        return False  # gate attivo: errore di sessione non autorizza accesso
     try:
         from core.auth import current_user
         if current_user() is not None:
@@ -172,7 +172,7 @@ def _post_webhook(payload: dict) -> bool:
         r = requests.post(url, json=body, timeout=_TIMEOUT_S)
         return r.status_code < 300
     except Exception as exc:  # noqa: BLE001
-        _LOG.warning("download_gate: webhook fallito (%s)", exc)
+        _LOG.warning("download_gate: webhook fallito (%s)", type(exc).__name__)
         return False
 
 
@@ -189,7 +189,7 @@ def _post_formsubmit(payload: dict) -> bool:
     pagina HTML aperta da disco e rifiuta.
     """
     cfg = _secrets("leads")
-    if str(cfg.get("disable_email", "")).strip().lower() in ("1", "true", "yes"):
+    if cfg.get("allow_email_delivery") is not True or str(cfg.get("disable_email", "")).strip().lower() in ("1", "true", "yes"):
         return False
     # Sotto pytest non si spedisce nulla: la suite esercita il gate decine di
     # volte e riempirebbe la casella del Titolare di email di prova.
@@ -200,11 +200,7 @@ def _post_formsubmit(payload: dict) -> bool:
         return False
     to = str(cfg.get("email", "") or "").strip()
     if not to:
-        try:
-            from core.leads import CONTACT_EMAIL
-            to = CONTACT_EMAIL
-        except Exception:
-            return False
+        return False
     try:
         import requests
         r = requests.post(
@@ -238,7 +234,7 @@ def _post_formsubmit(payload: dict) -> bool:
             )
         return ok
     except Exception as exc:  # noqa: BLE001
-        _LOG.warning("download_gate: formsubmit fallito (%s)", exc)
+        _LOG.warning("download_gate: formsubmit fallito (%s)", type(exc).__name__)
         return False
 
 
@@ -260,7 +256,7 @@ def _post_supabase(payload: dict) -> bool:
         )
         return r.status_code < 300
     except Exception as exc:  # noqa: BLE001
-        _LOG.warning("download_gate: supabase lead fallito (%s)", exc)
+        _LOG.warning("download_gate: supabase lead fallito (%s)", type(exc).__name__)
         return False
 
 
@@ -276,10 +272,11 @@ def deliver(identity: Identity, document: str) -> dict:
         "source": "download_gate",
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
+    external = _secrets("leads").get("allow_external_delivery") is True
     out = {
-        "webhook": _post_webhook(payload),
-        "email": _post_formsubmit(payload),
-        "supabase": _post_supabase(payload),
+        "webhook": _post_webhook(payload) if external else False,
+        "email": _post_formsubmit(payload) if external else False,
+        "supabase": _post_supabase(payload) if external else False,
         "sqlite": False,
     }
     try:
@@ -289,7 +286,7 @@ def deliver(identity: Identity, document: str) -> dict:
             message=f"Download: {document}", source="download_gate",
         ))
     except Exception as exc:  # noqa: BLE001
-        _LOG.warning("download_gate: log locale fallito (%s)", exc)
+        _LOG.warning("download_gate: log locale fallito (%s)", type(exc).__name__)
     out["persisted"] = out["webhook"] or out["email"] or out["supabase"]
     return out
 
@@ -305,7 +302,7 @@ def unlock(name: str, email: str, company: str = "", document: str = "") -> tupl
         _session()[_SS_UNLOCKED] = True
         _session()[_SS_IDENTITY] = ident.as_dict()
     except Exception:
-        pass
+        return False, "Impossibile registrare lo sblocco della sessione."
     return True, ""
 
 

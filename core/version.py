@@ -19,7 +19,7 @@ FOOTER = f"{__product__} v{__version__} — © {__year__}"
 # Riferimenti normativi canonici usati nei calcoli (per audit trail export)
 NORMATIVE_REFERENCES = {
     "DM 15/9/2022": "Tariffe biometano immissione in rete (TR per scaglione di taglia, durata 15 anni)",
-    "RED III": "Direttiva (UE) 2023/2413 — soglie saving GHG, metodologia Allegato V Parte C",
+    "RED III": "Direttiva (UE) 2023/2413 — riferimenti Allegati V/VI secondo il percorso; parametri di simulazione",
     "D.Lgs. 5/2026": "Recepimento italiano RED III",
     "UNI-TS 11567:2024": "Calcolo emissioni GHG biocombustibili (standard rese)",
     "GSE Linee Guida 2024": "Modalità operative attuative DM 2022",
@@ -27,7 +27,7 @@ NORMATIVE_REFERENCES = {
 }
 
 VALIDATION_WARNING = (
-    "⚠️ I valori riportati sono il risultato di un calcolo basato sui dati "
+    "⚠️ Simulazione: conformità non valutabile. I valori riportati derivano dai dati "
     "inseriti dall'operatore e su parametri standard (UNI-TS 11567:2024, "
     "RED III, JEC WTT v5). Per certificazioni ufficiali GSE / autorità "
     "competenti, i dati devono essere validati da consulente tecnico "
