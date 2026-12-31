@@ -679,3 +679,17 @@ class TestPublicConstants:
             assert k in PLAUSIBILITY_RANGES
             lo, hi = PLAUSIBILITY_RANGES[k]
             assert lo < hi
+
+
+def test_override_preserves_land_use_and_explicit_zero_ep():
+    report = _make_valid_report(name="Trinciato di mais", eec=20, esca=2, etd=1, ep=0, extra=3)
+    std = dict(STD_MAIS, e_l=4)
+    override = {"Trinciato di mais": {"active": True, "report": report}}
+    resolved = resolve_emission_factors("Trinciato di mais", std, ep_default=5, overrides=override)
+    assert resolved["ep_used"] == 0
+    assert resolved["e_l_used"] == 4
+    assert resolved["e_total"] == pytest.approx(20)
+    assert build_emission_factor_audit_row(resolved)["e_l usato"] == 4
+    fallback = resolve_emission_factors("Trinciato di mais", std, ep_default=5)
+    assert fallback["e_total"] == pytest.approx(35.8)
+    assert build_emission_factor_audit_row(fallback)["e_l standard"] == 4

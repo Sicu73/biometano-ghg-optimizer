@@ -65,8 +65,8 @@ from i18n_runtime import t as _t, get_lang, render_lang_selector, translate_df
 try:
     from core.version import __version__ as _APP_VERSION, FOOTER as _APP_FOOTER
 except Exception:  # noqa: BLE001
-    _APP_VERSION = "0.5.0"
-    _APP_FOOTER = "Metan.iQ v0.5.0 — © 2026"
+    _APP_VERSION = "0.6.0"
+    _APP_FOOTER = "Metan.iQ v0.6.0 — © 2026"
 
 # ── BMT (Biochemical Methane Test) — override resa certificata laboratorio ──
 from bmt_override import (
@@ -372,7 +372,7 @@ from core.constants import (
 import core.constants as _CONST
 _COMP_TRANSPORT = getattr(_CONST, "COMPARATOR_TRANSPORT_GCO2_MJ", 94.0)
 SAVING_THRESHOLD_GRID_HEAT = getattr(_CONST, "SAVING_THRESHOLD_GRID_HEAT", 0.80)
-SAVING_THRESHOLD_GRID_HEAT_EXISTING = getattr(_CONST, "SAVING_THRESHOLD_GRID_HEAT_EXISTING", 0.70)
+SAVING_THRESHOLD_GRID_HEAT_EXISTING = SAVING_THRESHOLD_GRID_HEAT  # legacy DM 2022 alias
 SAVING_THRESHOLD_TRANSPORT = getattr(_CONST, "SAVING_THRESHOLD_TRANSPORT", 0.65)
 
 FOSSIL_COMPARATOR = _COMP_GRID_HEAT
@@ -384,22 +384,8 @@ AUX_MANUAL_MIN, AUX_MANUAL_MAX = 1.0, 2.0
 # Comparatore fossile per destinazione d'uso (gCO2eq/MJ), da core.constants:
 #   - Biometano -> rete / elettricita' / calore: 80 (NG sostituito, Annex VI B)
 #   - Trasporti (BioGNL/BioCNG): 94 (Annex V C)
-COMPARATOR_BY_END_USE = {
-    "Elettricità/calore/immissione rete (nuovo ≥1/1/2026)": _COMP_GRID_HEAT,
-    "Immissione rete/calore (esistente <10 MW, primi 15 anni)": _COMP_GRID_HEAT,
-    "Trasporti (BioGNL/BioCNG)": _COMP_TRANSPORT,
-}
-
-# ============================================================
-# SOGLIE RED III per destinazione d'uso biometano (da core.constants)
-# (80% per impianti in esercizio dal 1/1/2026 — art. 29(10)(d) Dir. 2018/2001
-#  consolidata post-RED III; 70% per esistenti <10 MW nel transitorio)
-# ============================================================
-END_USE_THRESHOLDS = {
-    "Elettricità/calore/immissione rete (nuovo ≥1/1/2026)": SAVING_THRESHOLD_GRID_HEAT,
-    "Immissione rete/calore (esistente <10 MW, primi 15 anni)": SAVING_THRESHOLD_GRID_HEAT_EXISTING,
-    "Trasporti (BioGNL/BioCNG)": SAVING_THRESHOLD_TRANSPORT,
-}
+COMPARATOR_BY_END_USE = dict(_CONST.DM2022_COMPARATORS)
+END_USE_THRESHOLDS = dict(_CONST.DM2022_THRESHOLDS)
 
 
 
@@ -466,7 +452,7 @@ BP_DURATA_TARIFFA_ANNI        = 15       # DM 2022
 BP_INFLAZIONE_DEFAULT_PCT     = 2.5      # % annua per OPEX
 BP_AMMORTAMENTO_ANNI          = 22       # impianti biometano (10% media DLgs 38/2018)
 BP_TAX_RATE_PCT               = 24.0     # IRES
-BP_PNRR_QUOTA_PCT_DEFAULT     = 40.0     # % contributo a fondo perduto (M2C2)
+BP_PNRR_QUOTA_PCT_DEFAULT     = 0.0      # nessun contributo automatico; solo concessioni storiche dichiarate
 BP_MASSIMALE_SPESA_EUR_PER_SMCH = 32817.23  # massimale GSE €/(Smc/h)
 
 
@@ -502,8 +488,8 @@ def compute_revenues(
 # Valori medi da letteratura JRC-CONCAWE v5, UNI/TS 11567:2024, default RED III.
 # NB: valori indicativi; per certificazione GSE servono misure reali d'impianto.
 # ============================================================
-# Stoccaggio digestato - RED III All. V Parte C + GSE Linee Guida 2024.
-# La normativa riconosce SOLO due stati (no soglie temporali):
+# Stoccaggio digestato - RED III All. VI Parte B + GSE Linee Guida 2024.
+# Le categorie seguenti sono ipotesi di scenario; capacità, recupero e prove UNI vanno documentati:
 #   - APERTO:  emissioni secondo fattori IPCC 2019 Vol.4 Cap.10, tipicamente
 #              +12 / +18 gCO2eq/MJ biometano per clima mediterraneo
 #              (MCF 25-30% su digestato liquido). Default JEC WTT v5 = +15.
@@ -715,11 +701,11 @@ FEED_NAMES = list(FEEDSTOCK_DB.keys())
 # Classificazione "tier" difendibilita' valore eec (audit-ready, non attaccabile)
 # -----------------------------------------------------------------------------
 # Unica sorgente di verita' usata da UI + export PDF/Excel/dossier.
-# Un certificatore (RINA/OdC) contesta solo i valori FAVOREVOLI e non provati.
+# Il certificatore verifica fonte, unità, percorso e documentazione dei valori.
 # Ogni eec ricade in uno di questi stati, tutti difendibili per costruzione:
 #   A  Default normativo   -> UNI/TS A.5 / RED III All. V-VI (mais, sorgo, =0 rifiuti)
 #   B  Zero da regola      -> residuo/rifiuto Annex IX: eec=0 fino a raccolta (RED III)
-#   C  Conservativo (lett.) -> JEC v5/KTBL, eec>=0 = stima a SFAVORE -> non contestabile
+#   C  Stima da letteratura da verificare; il segno positivo non prova prudenza
 #   D  Credito da provare  -> manure credit negativo: richiede dichiarazione baseline
 # Solo il tier D necessita documento esterno; tutti gli altri sono auto-difesi.
 # =============================================================================
@@ -834,21 +820,11 @@ _EMISSION_OVERRIDES: dict[str, dict] = {}
 
 
 def _manure_credit_allowed() -> bool:
-    """True = manure credit (eec<0) applicato sui valori standard.
-
-    Default True: il credito da stoccaggio anaerobico evitato e' la prassi
-    GSE/RED III All. VI standard per gli effluenti zootecnici, ed e' il
-    comportamento atteso del calcolo GHG. La dichiarazione baseline del
-    fornitore e' un requisito DOCUMENTALE per l'audit, non un interruttore
-    del calcolo: la sua assenza non deve azzerare il credito (renderebbe il
-    saving artificiosamente penalizzante). L'utente puo' comunque disattivarlo
-    esplicitamente (es. per uno scenario ultra-conservativo) togliendo la
-    spunta. Difensivo fuori dal contesto Streamlit (test): ritorna True.
-    """
+    """Credito standard solo come ipotesi esplicita di simulazione, non prova OdC."""
     try:
-        return bool(st.session_state.get("manure_credit_declared", True))
-    except Exception:  # noqa: BLE001
-        return True
+        return st.session_state.get("manure_credit_declared", False) is True
+    except Exception:
+        return False
 
 
 def _emission_factors_of(name: str, ep_default: float = 0.0) -> dict:
@@ -874,9 +850,9 @@ def _emission_factors_of(name: str, ep_default: float = 0.0) -> dict:
     # Un eec negativo (credito da stoccaggio anaerobico evitato) e'
     # contestabile dall'OdC se non c'e' la dichiarazione baseline del
     # fornitore. Senza attestazione -> azzerato a 0 (residuo Annex IX,
-    # conservativo e inattaccabile per costruzione). Con valori CERTIFICATI
-    # (override relazione tecnica) il ramo sopra ritorna prima: il credito
-    # resta perche' gia' coperto dalla certificazione delle emissioni.
+    # scenario prudenziale, non attestazione). Con valori CERTIFICATI
+    # (override relazione tecnica) il ramo sopra ritorna prima: la relazione
+    # non è una prova automatica di conformità e il risultato resta simulato.
     _gated = False
     if eec_val < 0 and not _manure_credit_allowed():
         eec_val = 0.0
@@ -897,7 +873,7 @@ def _emission_factors_of(name: str, ep_default: float = 0.0) -> dict:
 def e_total_feedstock(name: str, ep: float = 0.0) -> float:
     """Emissioni totali gCO2eq/MJ per singolo feedstock.
 
-    Formula RED III All. V Parte C (componenti applicate):
+    Formula RED III All. VI Parte B (componenti applicate):
         e_total = eec + e_l + etd + ep - esca - crediti_extra
 
     Convenzione segno:
@@ -916,7 +892,7 @@ def e_total_feedstock(name: str, ep: float = 0.0) -> float:
     # Compatibilità deploy: se Streamlit Cloud serve ancora una versione
     # cached di emission_factors_override senza il parametro e_l (Patch 8),
     # ricadiamo sulla firma legacy. e_l e' addizionato manualmente al
-    # totale per preservare la correttezza RED III All. V Parte C.
+    # totale per preservare la correttezza RED III All. VI Parte B.
     _e_l = float(f.get("e_l") or 0.0)
     try:
         return calculate_emission_total(
@@ -934,16 +910,16 @@ def ghg_summary(masses: dict, aux: float, ep: float = 0.0,
     """
     Calcola il bilancio GHG del biometano secondo RED III / Allegato V Parte C.
 
-    PRINCIPIO NORMATIVO (RED III + GSE Regole Applicative DM 2022):
+    IPOTESI DI SIMULAZIONE (base energetica da verificare rispetto a UNI/TS 11567):
     ─────────────────────────────────────────────────────────────────
     • La SOSTENIBILITÀ va verificata su TUTTA la biomassa consumata
       (comprensiva degli autoconsumi per caldaia, CHP interno, upgrading):
         → GHG saving = f(e_w calcolato sul LORDO)
     • L'INCENTIVO (tariffa €/MWh) si applica ai Sm³ NETTI immessi in rete
         → Ricavi = nm3_net × NM3_TO_MWH × tariffa
-    • Il coefficiente SA (Servizi Ausiliari) del GSE è l'equivalente di (aux - 1)
+    • Il rapporto aux - 1 è una stima di autoconsumi/perdite e non il coefficiente SA GSE
       applicato sulla quota di autoconsumo energetico dell'impianto.
-    • Fonte: D.Lgs. 199/2021 All.V Parte C, GSE Regole Applicative DM 2022
+    • Fonte: D.Lgs. 199/2021 All. VI Parte B, GSE Regole Applicative DM 2022
              Rev. maggio 2024 (Decreto n.248/2024)
 
     Parametri:
@@ -1230,7 +1206,7 @@ st.set_page_config(
     page_title="Metan.iQ — Biometano DM 2022 (RED III)",
     page_icon="🧬",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="auto",
 )
 
 # ===========================================================
@@ -1246,19 +1222,23 @@ try:
     if not render_auth_gate():
         st.stop()
 except ImportError:
-    # Auth module non disponibile (es. deploy senza bcrypt installato) → skip
-    pass
+    st.error(_t("Autenticazione non disponibile. Accesso sospeso per sicurezza."))
+    st.stop()
+
+from core.auth import is_demo_mode as _is_demo_mode_ui
+if _is_demo_mode_ui():
+    st.warning(_t("Demo: solo dati fittizi, i dati non sono permanenti; nessuna certificazione. Non inserire dati reali o personali."))
 
 # Gate sui soli download: l'app resta aperta a chiunque, i report chiedono
 # nome/email/azienda. Vedi core/download_gate.py per il modello e per i
 # canali di recapito dei contatti.
 try:
     from core.download_gate_ui import gated_download_button as _gated_dl
-except ImportError:  # modulo assente → nessun gate, download liberi
+except ImportError:  # fail closed: non aggirare il gate
     def _gated_dl(label, data=None, file_name=None, mime=None, key=None,
                   t=None, document=None, **kwargs):
-        return st.download_button(label, data=data, file_name=file_name,
-                                  mime=mime, key=key, **kwargs)
+        st.warning(_t("Download temporaneamente non disponibile."))
+        return False
 
 # Tema: lo decide Streamlit ([theme.light]/[theme.dark] in config.toml, segue il
 # dispositivo); qui lo si legge per allineare CSS, HTML inline e grafici.
@@ -1999,7 +1979,7 @@ st.markdown(
         font-size: 0.92rem;
         color: {TEXT_SECOND};
     }}
-    @media (max-width: 760px) {{
+    @media (max-width: 900px) {{
         .block-container {{
             padding-left: 1rem !important;
             padding-right: 1rem !important;
@@ -2009,16 +1989,27 @@ st.markdown(
             border-radius: 24px;
             margin-bottom: 24px;
         }}
+        .methaniq-header::after {{
+            display: none;
+        }}
         .methaniq-header h1 {{
             font-size: 2.4rem !important;
         }}
         .methaniq-header .tagline {{
             font-size: 1rem;
-            line-height: 1.55;
+            line-height: 1.45;
+        }}
+        .methaniq-header .pills {{
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-top: 22px;
         }}
         .methaniq-header .pill {{
+            max-width: 100%;
             font-size: 0.72rem;
-            padding: 7px 12px;
+            padding: 7px 10px;
+            white-space: normal;
+            overflow-wrap: anywhere;
         }}
         .methaniq-credit {{
             padding: 18px;
@@ -2734,7 +2725,7 @@ with st.sidebar:
         digestate_opt = st.selectbox(
             _t("Stoccaggio digestato"),
             list(EP_DIGESTATE.keys()), index=1,
-            help=_t("RED III All.V Parte C: APERTO o CHIUSO con recupero gas."),
+            help=_t("RED III All. VI Parte B: APERTO o CHIUSO con recupero gas."),
         )
 
         upgrading_opt = st.selectbox(
@@ -2750,10 +2741,10 @@ with st.sidebar:
         offgas_opt = st.selectbox(
             _t("Combustione off-gas"),
             list(EP_OFFGAS.keys()), index=0,
-            help=_t("Gestione delle emissioni fuggitive di metano nell'off-gas dell'upgrading. Un ossidatore termico (RTO) le azzera.")
+            help=_t("Gestione delle emissioni fuggitive di metano nell'off-gas dell'upgrading. L’RTO può ridurre le perdite; classe, misure dirette e abbattimento devono essere documentati.")
         )
         ep_upgrading = EP_UPGRADING[upgrading_opt]
-        ep_offgas = EP_OFFGAS[offgas_opt]
+        ep_offgas = max(-ep_upgrading, EP_OFFGAS[offgas_opt])  # non compensa emissioni estranee
         injection_opt = st.selectbox(
             _t("Iniezione in rete"),
             list(INJECTION_PRESSURE.keys()), index=1,
@@ -2775,11 +2766,11 @@ with st.sidebar:
         ep_heat = EP_HEAT[heat_opt]
         ep_elec = EP_ELEC[elec_opt]
         _ep_raw = ep_digestate + ep_upgrading + ep_offgas + ep_heat + ep_elec
-        # RED III All. V Parte C: ep = emissioni da LAVORAZIONE, sempre >= 0.
+        # RED III All. VI Parte B: ep = emissioni da LAVORAZIONE, sempre >= 0.
         # Le mitigazioni (es. RTO off-gas che riduce il metano slip) possono
         # AZZERARE il contributo ma NON renderlo un credito negativo: un ep<0
         # gonfierebbe il saving in modo non difendibile in audit OdC. Floor a 0.
-        ep_total = max(0.0, _ep_raw)
+        ep_total = _CONST.bounded_processing_emissions(ep_digestate, ep_upgrading, ep_offgas, ep_heat, ep_elec)
         _ep_floored = _ep_raw < 0.0
 
         if _ep_floored:
@@ -2915,8 +2906,8 @@ with st.sidebar:
 
     def _fmt_feed(_x):
         _d = FEEDSTOCK_DB[_x]
-        _adv = ('🌽 cap30%' if _d.get('annex_ix') is None
-                else f"IX-{_d.get('annex_ix')} ✓{_t('avanzato', _feed_lang)}")
+        _adv = ('🌽 food/feed?' if _d.get('annex_ix') is None
+                else f"IX-{_d.get('annex_ix')} · {_t('classificazione matrice', _feed_lang)}")
         return (f"{_t(_x, _feed_lang)} · "
                 f"eec={fmt_it(_d['eec'], 1, signed=True, lang=_feed_lang)} · "
                 f"{_adv} · ⓘ {_eec_origin(_x)}")
@@ -2968,8 +2959,8 @@ with st.sidebar:
             key=_kb,
             help=_t(
                 "ⓘ origine eec: UNI/TS A.5 = valore di norma · JEC/KTBL = banca dati LCA · "
-                "RED III = credito effluenti. '🌽 cap30%' = food/feed (single counting CIC); "
-                "IX-A/IX-B = Annex IX avanzato (double counting CIC)."
+                "RED III = credito effluenti. food/feed? = classificazione da verificare; "
+                "IX-A/IX-B = classificazione indicativa della matrice in Allegato IX; non prova ammissibilità, premio o certificazione."
             ),
         )
 
@@ -2988,18 +2979,12 @@ with st.sidebar:
     # ── Trasparenza audit OdC: fonti normative dei valori eec mostrati ──
     with st.expander(_t("📚 Fonti normative biomasse attive (audit OdC)"), expanded=False):
         import pandas as _pd
-        # Manure credit (eec<0 effluenti): ATTIVO di default (prassi GSE/RED III).
+        # Credito ipotetico in simulazione; nessuna attestazione automatica.
         st.checkbox(
-            _t("Applica il manure credit agli effluenti zootecnici "
-               "(RED III All. VI — attivo di default)"),
-            value=True,
+            _t("Ipotesi di simulazione: applica il manure credit (documentazione da verificare)"),
+            value=False,
             key="manure_credit_declared",
-            help=_t("ATTIVO (default): il credito da stoccaggio anaerobico evitato "
-                    "(eec negativo) viene applicato ai reflui, come da prassi "
-                    "GSE/RED III. Ricorda di conservare la dichiarazione baseline di "
-                    "stoccaggio del fornitore per l'audit OdC. Disattivalo solo per "
-                    "uno scenario ultra-conservativo (azzera il credito → saving più "
-                    "basso)."),
+            help=_t("Il credito non è una prova documentale: verificare fornitore, unità e metodo prima dell'uso in certificazione."),
         )
 
         def _eff_eec(_n):
@@ -3044,9 +3029,7 @@ with st.sidebar:
                 "conserva la dichiarazione baseline di stoccaggio del fornitore."
             ).format(n=_n_tier_d))
         st.caption(_t(
-            "Annex IX = RED III Allegato IX: A (sottoprodotti/effluenti, avanzato) o "
-            "B (oli/grassi, avanzato). '—' = food/feed crop (cap colture dedicate, "
-            "no double counting CIC, no premio avanzato DM 15/9/2022)."
+            "Allegato IX: A/B indica una classificazione indicativa della matrice; non implica qualifica del biometano, ammissibilità a incentivi o certificazione. Verificare origine effettiva, classificazione e destinazione."
         ))
         # Dossier di conformità OdC (PDF) — catalogo completo eec/tier/fonti.
         try:
@@ -3056,12 +3039,12 @@ with st.sidebar:
                 FEEDSTOCK_DB, lang=_LANG,
                 company=COMPANY_NAME, plant=PLANT_NAME, cui=PLANT_CUI,
                 manure_credit_declared=bool(
-                    st.session_state.get("manure_credit_declared", True)),
+                    st.session_state.get("manure_credit_declared", False)),
             )
             _gated_dl(
-                "📋 " + _t("Scarica dossier di conformità (OdC)"),
+                "📋 " + _t("Scarica dossier tecnico di simulazione (non certificazione)"),
                 data=_dossier_bytes,
-                file_name=f"dossier_conformita_metaniq_{_date.today().isoformat()}.pdf",
+                file_name=f"dossier_simulazione_metaniq_{_date.today().isoformat()}.pdf",
                 mime="application/pdf",
                 width='stretch',
                 key="dl_dossier_conformita",
@@ -3144,9 +3127,7 @@ def _active_end_use() -> tuple:
     ghg_threshold_active, scritti più sotto: un run in ritardo (cambiando
     destinazione, validità mensile ed export restavano sulla soglia vecchia).
     """
-    eu = st.session_state.get("end_use_sel")
-    if eu not in END_USE_THRESHOLDS:
-        eu = next(iter(END_USE_THRESHOLDS))
+    eu = _CONST.normalize_dm2022_end_use(st.session_state.get("end_use_sel"))
     return END_USE_THRESHOLDS[eu], COMPARATOR_BY_END_USE[eu]
 
 
@@ -3538,9 +3519,10 @@ def _render_daily_ops_panel(_key_prefix: str = ""):
             il check del cap autorizzativo orario.
             """
             _ctx_local = dict(_ctx)
-            _ctx_local["hours_per_day"] = float(_hours_run) if _hours_run else 24.0
+            _ctx_local["hours_per_day"] = float(_hours_run) if _hours_run is not None else 24.0
             try:
-                _entry = _DEntry(date=_date, feedstocks=_feedstocks)
+                _entry = _DEntry(date=_date, feedstocks=_feedstocks,
+                                 hours_per_day=_ctx_local["hours_per_day"])
                 if _remi_data:
                     _entry.remi_vb = float(_remi_data.get("vb", 0.0))
                     _entry.remi_e = float(_remi_data.get("e", 0.0))
@@ -3633,23 +3615,13 @@ def _render_daily_ops_panel(_key_prefix: str = ""):
                                 _data_map.setdefault(_d_edit, {})[_col] = _v
                             else:
                                 if _d_edit in _data_map:
+                                    # Conserva il giorno e le eventuali letture REMI.
                                     _data_map[_d_edit].pop(_col, None)
-                                    if not _data_map[_d_edit]:
-                                        _data_map.pop(_d_edit, None)
                 except (ValueError, KeyError, IndexError):
                     continue
-            # Auto-popolamento ore: per ogni giorno con biomassa > 0 ma ore == 0
-            # (utente ha caricato biomassa senza specificare le ore) default 24h
-            # (produzione continua). Per giorni senza biomassa lasciamo 0h
-            # (impianto spento).
-            for _d_auto in _all_days:
-                _bio_day = sum(float(v) for v in (_data_map.get(_d_auto) or {}).values())
-                if _bio_day > 0 and abs(float(_hours_map.get(_d_auto, 0.0))) < 1e-9:
-                    _hours_map[_d_auto] = 24.0
-                elif _bio_day == 0 and abs(float(_hours_map.get(_d_auto, 0.0))) > 1e-9:
-                    # Caso opposto: biomassa rimossa ma ore restate. Le azzero
-                    # per coerenza (impianto senza alimentazione = spento).
-                    _hours_map[_d_auto] = 0.0
+            # Le ore sono dati misurati indipendenti dall'alimentazione.
+            # Non inferire 24 ore da una biomassa né azzerare le ore/REMI
+            # quando si rimuove l'ultima biomassa della giornata.
             # Persisti subito gli edits in session_state
             st.session_state[_do_key] = _data_map
             st.session_state[_hours_key] = _hours_map
@@ -3680,9 +3652,10 @@ def _render_daily_ops_panel(_key_prefix: str = ""):
         _sust = _eval_sust(
             _agg, regime=_regime_lbl,
             threshold=float(ghg_threshold),
-            regime_constraints={"max_sm3h_authorized": _cap_smch or None},
+            regime_constraints={"max_sm3h_authorized": _cap_smch or None,
+                                "end_use": _CONST.normalize_dm2022_end_use(st.session_state.get("end_use_sel"))},
         )
-        _kpis = _build_kpis(_agg, _sust)
+        _kpis = _build_kpis(_agg, {**_sust, "compliant": _sust.get("simulation_pass", False)})
         _thr_pct = float(_kpis["threshold"])
 
         # Espone l'aggregato del periodo al report PDF: la sezione
@@ -3723,9 +3696,10 @@ def _render_daily_ops_panel(_key_prefix: str = ""):
                 _std_a = _agg_month(_std_c, ctx=_ctx_local, year=_y, month=_mo)
                 _std_s = _eval_sust(
                     _std_a, regime=_reg, threshold=_thr,
-                    regime_constraints={"max_sm3h_authorized": _cap or None},
+                    regime_constraints={"max_sm3h_authorized": _cap or None,
+                                        "end_use": _CONST.normalize_dm2022_end_use(st.session_state.get("end_use_sel"))},
                 )
-                return _build_kpis(_std_a, _std_s)
+                return _build_kpis(_std_a, {**_std_s, "compliant": _std_s.get("simulation_pass", False)})
             finally:
                 _gmod._EFFECTIVE_YIELDS.clear()
                 _gmod._EFFECTIVE_YIELDS.update(_saved_yields)
@@ -3776,12 +3750,12 @@ def _render_daily_ops_panel(_key_prefix: str = ""):
 
             notes = []
             if not cap_ok:
-                notes.append(_t("Violazione cap"))
+                notes.append(_t("Picco stimato sopra cap"))
             if not sav_ok:
                 notes.append(_t("Saving < soglia"))
 
             if not notes:
-                return _t("OK")
+                return _t("Controlli simulati superati")
             return " + ".join(notes)
 
         def _sav_display(c, biomass_t, hours_run):
@@ -3841,8 +3815,15 @@ def _render_daily_ops_panel(_key_prefix: str = ""):
             _row["Note"]         = _row_note(_c, _bio_row, _h)
             _edit_rows.append(_row)
 
+        # Non confondere assenza di dati utili con esito negativo.
+        _mtd_numeric_available = bool(_agg.biomass_total_t > 0 and _agg.ghg_evidence_available)
+        _mtd_assessment_available = bool(_mtd_numeric_available and (not _cap_smch or _agg.cap_evidence_available)
+            and _CONST.normalize_dm2022_end_use(st.session_state.get('end_use_sel')) not in
+                (_CONST.DM2022_LNG_LABEL, _CONST.DM2022_UNSPECIFIED_LABEL))
         _is_sust_mtd = _kpis.get('compliant', False)
-        _sust_icon = "✅ SOSTENIBILE" if _is_sust_mtd else "❌ NON SOSTENIBILE"
+        _sust_icon = "✅ SOGLIA SIMULATA RAGGIUNTA" if _is_sust_mtd else "❌ SOGLIA SIMULATA NON RAGGIUNTA"
+        if not _mtd_assessment_available:
+            _sust_icon = _t("NON VALUTABILE")
         _totals_row = {
             "Data": "TOTALE MESE",
             _HOURS_COL: sum(float(_hours_map.get(_d, 0.0)) for _d in _all_days)
@@ -3856,19 +3837,21 @@ def _render_daily_ops_panel(_key_prefix: str = ""):
         _totals_row[_SMH_GROSS_COL] = _kpis.get('sm3_gross', 0.0) / _compiled_hours if _compiled_hours > 0 else 0.0
         _totals_row[_SMH_COL] = _kpis.get('sm3_netti', 0.0) / _compiled_hours if _compiled_hours > 0 else 0.0
         _msav_tot = float(_kpis.get('saving_pct', 0.0))
-        _totals_row[_SAV_COL] = f"{'🟢' if _msav_tot >= _thr_pct_pre else '🔴'} {_msav_tot:.2f}"
+        _totals_row[_SAV_COL] = f"{'🟢' if _msav_tot >= _thr_pct_pre else '🔴'} {_msav_tot:.2f}" if _mtd_numeric_available else "-"
         _totals_row[_REMI_FLOW_COL] = _kpis.get('remi_vb_total', 0.0) / _compiled_hours if _compiled_hours > 0 else 0.0
         _totals_row[_OK_COL] = _sust_icon
         _saving_pct = _kpis.get('saving_pct_net', 0.0)
         _thr = _kpis.get('threshold', 0.0)
-        if _is_sust_mtd:
-            _totals_row["Note"] = f"OK — Saving {_saving_pct:.1f}% (≥ {_thr:.0f}%) e limiti rispettati"
+        if not _mtd_assessment_available:
+            _totals_row["Note"] = _t("Non valutabile: dati, percorso o controlli gestionali insufficienti")
+        elif _is_sust_mtd:
+            _totals_row["Note"] = f"Simulazione: saving {_saving_pct:.1f}% (≥ {_thr:.0f}%) e controlli gestionali simulati superati"
         else:
             if _saving_pct < _thr:
-                _totals_row["Note"] = f"KO — Saving {_saving_pct:.1f}% (soglia {_thr:.0f}%)"
+                _totals_row["Note"] = f"Simulazione: saving sotto soglia {_saving_pct:.1f}% (soglia {_thr:.0f}%)"
             else:
                 _failed_c = [c.get("name", "") for c in _kpis.get('constraints_status', []) if not c.get("ok", True)]
-                _totals_row["Note"] = "KO — Vincoli violati: " + " | ".join(_failed_c)
+                _totals_row["Note"] = "Simulazione: controlli non superati: " + " | ".join(_failed_c)
 
         _edit_rows.append(_totals_row)
         _edit_df = _pd_daily.DataFrame(_edit_rows)
@@ -3954,17 +3937,17 @@ def _render_daily_ops_panel(_key_prefix: str = ""):
                 _SAV_COL: st.column_config.TextColumn(
                     _t(_SAV_COL), disabled=True,
                     help=_t("Saving GHG giornaliero (informativo). La compliance è mensile.")
-                         + "  🟢 conforme (≥ soglia) · 🔴 sotto soglia",
+                         + "  🟢 soglia simulata raggiunta · 🔴 sotto soglia",
                 ),
                 _OK_COL: st.column_config.TextColumn(
                     _t(_OK_COL), disabled=True, width="small",
                     help=_t("✅ giorno OK (entro cap e sopra soglia GHG) · "
                             "❌ violazione cap o saving sotto soglia · "
-                            "— nessun dato. NB: la conformità ufficiale resta mensile."),
+                            "— nessun dato. NB: la verifica ufficiale richiede evidenze e titolo autorizzativo."),
                 ),
                 "Note": st.column_config.TextColumn(
                     _t("Note"), disabled=True, width="medium",
-                    help=_t("Dettaglio dell'esito (es. OK, Violazione cap, Saving sotto soglia)."),
+                    help=_t("Dettaglio dei controlli simulati, non certificazione."),
                 ),
                 _REMI_VB_COL: st.column_config.NumberColumn(
                     _t(_REMI_VB_COL), min_value=0.0, format="%.0f",
@@ -4010,12 +3993,20 @@ def _render_daily_ops_panel(_key_prefix: str = ""):
         # dell'editor, formattata in modo da spiccare immediatamente sotto
         # la tabella giornaliera.
         # =================================================================
+        # Non confondere assenza di dati utili con esito negativo.
+        _mtd_numeric_available = bool(_agg.biomass_total_t > 0 and _agg.ghg_evidence_available)
+        _mtd_assessment_available = bool(_mtd_numeric_available and (not _cap_smch or _agg.cap_evidence_available)
+            and _CONST.normalize_dm2022_end_use(st.session_state.get('end_use_sel')) not in
+                (_CONST.DM2022_LNG_LABEL, _CONST.DM2022_UNSPECIFIED_LABEL))
         _is_sust_mtd = _kpis.get('compliant', False)
         _sust_color = "#059669" if _is_sust_mtd else "#DC2626"
         _sust_bg = ("linear-gradient(135deg,#059669 0%,#047857 100%)"
                     if _is_sust_mtd else
                     "linear-gradient(135deg,#DC2626 0%,#991B1B 100%)")
-        _sust_icon_full = "✅ OK" if _is_sust_mtd else "❌ KO"
+        _sust_icon_full = (_t("Soglia raggiunta") if _is_sust_mtd else _t("Soglia non raggiunta")) if _mtd_assessment_available else _t("NON VALUTABILE")
+        if not _mtd_assessment_available:
+            _sust_color = "#94A3B8"
+            _sust_bg = "linear-gradient(135deg,#64748B 0%,#475569 100%)"
         # Note sintetiche compatte. Usa il MSG esatto dei constraint (es. "3
         # giorno/i sopra cap autorizzativo") invece del solo nome: il valore
         # medio mensile può essere sotto soglia ma giorni singoli sopra → spiega.
@@ -4025,14 +4016,16 @@ def _render_daily_ops_panel(_key_prefix: str = ""):
             for c in _kpis.get('constraints_status', [])
             if not c.get("ok", True)
         ]
-        if _is_sust_mtd:
+        if not _mtd_assessment_available:
+            _note_mtd = _t("Non valutabile")
+        elif _is_sust_mtd:
             _note_mtd = f"Saving {_saving_pct_net:.1f}% ≥ {_thr_pct:.0f}%"
         elif _saving_pct_net < _thr_pct:
             _note_mtd = f"Saving {_saving_pct_net:.1f}% < {_thr_pct:.0f}%"
         elif _failed_msgs:
-            _note_mtd = "KO: " + " · ".join(_failed_msgs)
+            _note_mtd = "Controlli simulati non superati: " + " · ".join(_failed_msgs)
         else:
-            _note_mtd = "KO"
+            _note_mtd = "Soglia simulata non raggiunta"
 
         # Costruisco header + valori della riga totale per OGNI colonna.
         # Usiamo _compiled_hours (calcolato sopra a riga ~2636 PRIMA che la
@@ -4061,7 +4054,7 @@ def _render_daily_ops_panel(_key_prefix: str = ""):
         _cells.append(("Tot t",   _BIO_TOT_COL,                  f"{_it_num(_kpis.get('biomass_total_t', 0.0), 1)}t",         "right"))
         _cells.append(("Sm³ tot", _REMI_VB_COL,                  f"{_it_num(_kpis.get('remi_vb_total', 0.0), 0)}",            "right"))
         _cells.append(("Sm³/h",   _SMH_COL,                      f"{_it_num(_tot_smh_net, 1)}",                                "right"))
-        _cells.append(("Saving",  _SAV_COL,                      f"{_kpis.get('saving_pct', 0.0):.2f}%",                       "right"))
+        _cells.append(("Saving",  _SAV_COL,                      f"{_kpis.get('saving_pct', 0.0):.2f}%" if _mtd_numeric_available else "-",                       "right"))
         _cells.append(("Esito",   _OK_COL,                       _sust_icon_full,                                              "center"))
 
         # Genero HTML thead + tbody (1 sola riga totale) — ultra compatto
@@ -4133,9 +4126,7 @@ def _render_daily_ops_panel(_key_prefix: str = ""):
             if _c.biomass_total_t > 0 and _c.daily_saving_estimate < _thr_pct
         )
         _n_ok = max(0, _n_days_data - _n_cap_viol - _n_save_viol)
-        # Nota: i giorni di picco oltre cap non bloccano la conformità (la
-        # verifica DM 2022 è MENSILE sulla portata media). Mostriamo info
-        # se ci sono picchi ma il mese è OK: utile per audit, non per blocco.
+        # Nota: media e picchi sono controlli gestionali; il titolo determina i limiti applicabili.
         if _n_cap_viol > 0 and _cap_smch > 0:
             _avg_smh_net_mese = (_kpis.get('sm3_netti', 0.0) / _compiled_hours) if _compiled_hours > 0 else 0.0
             if _avg_smh_net_mese <= _cap_smch:
@@ -4143,15 +4134,15 @@ def _render_daily_ops_panel(_key_prefix: str = ""):
                     f"ℹ️ {_n_cap_viol} {_t('giorno/i di picco sopra cap')} "
                     f"({_cap_smch:,.0f} Sm³/h), {_t('ma la portata media mensile')} "
                     f"({_avg_smh_net_mese:,.1f} Sm³/h) {_t('è sotto soglia')} — "
-                    f"{_t('conformità DM 2022 verificata sul totale mensile, mese OK.')}"
+                    f"{_t('media mensile stimata sotto cap; picchi e titolo autorizzativo da verificare.')}"
                 )
         st.caption(
-            f"✅ **{_n_ok}** {_t('giorni OK')} · "
-            f"❌ **{_n_cap_viol + _n_save_viol}** {_t('giorni con violazioni')} "
+            f"✅ **{_n_ok}** {_t('giorni: controlli simulati superati')} · "
+            f"❌ **{_n_cap_viol + _n_save_viol}** {_t('controlli simulati non superati')} "
             f"({_n_cap_viol} {_t('cap')} / {_n_save_viol} {_t('saving')}) · "
             f"— **{len(_all_days) - _n_days_data}** {_t('giorni senza dati')} · "
             f"{_t('cap')} {_cap_smch:,.0f} Sm³/h · {_t('soglia')} {_thr_pct:.1f}% — "
-            f"{_t('la conformità ufficiale resta mensile')}"
+            f"{_t('la verifica ufficiale richiede evidenze e titolo autorizzativo')}"
         )
 
         # =================================================================
@@ -4170,9 +4161,9 @@ def _render_daily_ops_panel(_key_prefix: str = ""):
         # =================================================================
         # BANNER ESITO MENSILE — HTML custom con gradient e palette brand
         # =================================================================
-        # Audit robustezza #20: mese vuoto NON deve mostrare "MESE SOSTENIBILE
+        # Audit robustezza #20: mese vuoto NON deve mostrare "SOGLIA SIMULATA RAGGIUNTA
         # 100%". Quando non ci sono dati, mostriamo banner neutro "in attesa".
-        if _n_days_data == 0:
+        if not _mtd_assessment_available:
             st.markdown(
                 f"""
                 <div style='background:linear-gradient(135deg,#64748B 0%,#475569 100%);
@@ -4181,17 +4172,17 @@ def _render_daily_ops_panel(_key_prefix: str = ""):
                      box-shadow:0 4px 12px rgba(15,23,42,0.18);'>
                     <div style='font-size:0.7rem;font-weight:700;letter-spacing:1.5px;
                          text-transform:uppercase;opacity:0.85;margin-bottom:4px;'>
-                        {_t('Esito ufficiale')} — {_regime_lbl}
+                        {_t('Esito simulazione (non certificazione)')} — {_regime_lbl}
                     </div>
                     <div style='display:flex;align-items:center;gap:14px;'>
                         <div style='font-size:2.2rem;line-height:1;'>⏳</div>
                         <div>
                             <div style='font-size:1.6rem;font-weight:700;line-height:1.1;'>
-                                {_t('IN ATTESA DI DATI')}
+                                {_t('IN ATTESA DI DATI' if not _mtd_numeric_available else 'NON VALUTABILE')}
                             </div>
                             <div style='font-size:0.95rem;opacity:0.95;margin-top:4px;'>
-                                {_t('Inserisci almeno un giorno con biomassa &gt; 0 '
-                                    'per calcolare il saving GHG mensile.')}
+                                {_t('Dati GHG insufficienti per il calcolo mensile.' if not _mtd_numeric_available else
+                                    'Percorso o controlli gestionali non valutabili; il saving disponibile resta una stima.')}
                             </div>
                         </div>
                     </div>
@@ -4203,18 +4194,18 @@ def _render_daily_ops_panel(_key_prefix: str = ""):
             if _kpis["compliant"]:
                 _bg = f"linear-gradient(135deg, {SUCCESS} 0%, #047857 100%)"
                 _icon = "✅"
-                _label = _t("MESE SOSTENIBILE")
+                _label = _t("SOGLIA SIMULATA RAGGIUNTA")
                 _detail = (f"{_t('saving')} <b>{_kpis['saving_pct']:.2f}%</b> ≥ "
                            f"{_t('soglia')} {_thr_pct:.2f}% "
                            f"(+{_kpis['margin']:.2f} pt {_t('di margine')})")
             else:
                 _bg = "linear-gradient(135deg, #DC2626 0%, #991B1B 100%)"
                 _icon = "❌"
-                _label = _t("MESE NON SOSTENIBILE")
+                _label = _t("SOGLIA SIMULATA NON RAGGIUNTA")
                 if _kpis['saving_pct'] >= _thr_pct:
                     _detail = (f"{_t('saving')} <b>{_kpis['saving_pct']:.2f}%</b> ≥ "
                                f"{_t('soglia')} {_thr_pct:.2f}%. "
-                               f"<b>{_t('Tuttavia, ci sono vincoli di regime violati')}</b> ({_t('vedi Dettagli')}).")
+                               f"<b>{_t('Tuttavia, alcuni controlli gestionali simulati non sono superati')}</b> ({_t('vedi Dettagli')}).")
                 else:
                     _detail = (f"{_t('saving')} <b>{_kpis['saving_pct']:.2f}%</b> &lt; "
                                f"{_t('soglia')} {_thr_pct:.2f}% "
@@ -4226,7 +4217,7 @@ def _render_daily_ops_panel(_key_prefix: str = ""):
                      box-shadow:0 4px 12px rgba(15,23,42,0.18);'>
                     <div style='font-size:0.7rem;font-weight:700;letter-spacing:1.5px;
                          text-transform:uppercase;opacity:0.85;margin-bottom:4px;'>
-                        {_t('Esito ufficiale')} — {_regime_lbl}
+                        {_t('Esito simulazione (non certificazione)')} — {_regime_lbl}
                     </div>
                     <div style='display:flex;align-items:center;gap:14px;'>
                         <div style='font-size:2.2rem;line-height:1;'>{_icon}</div>
@@ -4306,13 +4297,12 @@ def _render_daily_ops_panel(_key_prefix: str = ""):
             if _std_compliant != _an_compliant:
                 if _an_compliant and not _std_compliant:
                     st.success(_t(
-                        "✅ Gli override (BMT/Relazione) rendono il mese "
-                        "SOSTENIBILE. Con i soli valori Standard NON saresti "
-                        "conforme."
+                        "✅ Gli override (BMT/Relazione) raggiungono la soglia nella simulazione. "
+                        "Con i soli valori Standard la soglia non è raggiunta."
                     ))
                 else:
                     st.error(_t(
-                        "❌ Con i valori Standard il mese sarebbe SOSTENIBILE, "
+                        "❌ Con i valori Standard la soglia simulata sarebbe raggiunta, "
                         "ma gli override applicati abbassano la performance "
                         "sotto soglia. Verifica i certificati."
                     ))
@@ -4426,7 +4416,7 @@ def _render_daily_ops_panel(_key_prefix: str = ""):
             _t("Plant net (Sm³/h)"):                f"{plant_net_smch:.2f}",
             _t("Origine rese"):                     _t("BMT override se attivo, altrimenti tabella standard"),
             _t("Origine fattori emissivi"):         _t("Override Relazione tecnica se attivo, altrimenti UNI-TS 11567:2024"),
-            _t("Formula"):                          _t("Sostenibile = saving_mese ≥ soglia AND vincoli regime OK"),
+            _t("Formula"):                          _t("Soglia di simulazione = saving_mese ≥ soglia e controlli gestionali"),
             _t("Giorni con dati"):                  f"{_kpis['n_days_with_data']}",
             _t("Giorni cap autorizzativo violato"): f"{len(_kpis.get('cap_violation_days', []))}",
         }
@@ -4453,7 +4443,12 @@ def _render_daily_ops_panel(_key_prefix: str = ""):
         # Skip silenzioso se ci sono errori di validazione o 0 giorni.
         # =================================================================
         st.markdown("---")
-        if _n_days_data > 0:
+        _do_has_activity = any(
+            (_e.feedstocks or {}) or float(_e.hours_per_day) > 0
+            or float(_e.remi_vb) > 0 or float(_e.remi_e) > 0
+            for _e in _entries_list
+        )
+        if _do_has_activity or _pending_edits:
             try:
                 import hashlib as _hashlib
                 _payload = repr([
@@ -5177,12 +5172,18 @@ with tab_tech:
                         _t("Note metodologiche (opzionale)"),
                         value=st.session_state.get(_key_notes, ""),
                         key=_key_notes, height=68,
-                        help="Metodo dichiarato nella relazione: es. RED III All. V Parte C, JEC v5, ISCC, REDcert, ecc.",
+                        help="Metodo dichiarato nella relazione: es. RED III All. VI Parte B, JEC v5, ISCC, REDcert, ecc.",
                     )
 
-                _r_uploaded = True
-                _r_name = ""
-                _r_size = 0
+                _r_file = st.file_uploader(
+                    _t("Relazione tecnica per i fattori emissivi"),
+                    type=["pdf", "docx", "xlsx", "csv", "jpg", "jpeg", "png"],
+                    key=_key_report,
+                    help=_t("Allegato obbligatorio per attivare l'override. Il caricamento non certifica la validità della relazione."),
+                )
+                _r_size = int(getattr(_r_file, "size", 0) or 0)
+                _r_uploaded = _r_file is not None and _r_size > 0
+                _r_name = str(getattr(_r_file, "name", "") or "")
 
                 # NB: standard_factors NON include 'ep' perche' ep_total
                 # impianto-wide non e' ancora computato in sidebar; il
@@ -5260,6 +5261,7 @@ with tab_tech:
             "eec":  float(_std_d["eec"]),
             "esca": float(_std_d["esca"]),
             "etd":  float(_std_d["etd"]),
+            "e_l":  float(_std_d.get("e_l", 0.0)),
             "ep":   0.0,  # ep impianto-wide aggiunto in fase di audit display
         }
         _resolved = resolve_emission_factors(
@@ -5271,6 +5273,7 @@ with tab_tech:
                 "eec":   _resolved["eec_used"],
                 "esca":  _resolved["esca_used"],
                 "etd":   _resolved["etd_used"],
+                "e_l":   _resolved["e_l_used"],
                 "ep":    _resolved["ep_used"],
                 "extra": _resolved["extra_credits_used"],
                 "source": _resolved["source"],
@@ -5298,6 +5301,9 @@ with tab_tech:
     st.caption(_t("I parametri impiantistici concorrono a `ep` (processing), che incide direttamente sul saving GHG ex RED III."))
 
     # Destinazione d'uso -> soglia GHG saving (DM 15/9/2022 / RED III)
+    _old_end_use = st.session_state.get("end_use_sel")
+    if _old_end_use is not None and _old_end_use not in END_USE_THRESHOLDS:
+        st.session_state["end_use_sel"] = _CONST.normalize_dm2022_end_use(_old_end_use)
     end_use = st.selectbox(
         "🎯 " + _t("Destinazione biometano (→ soglia saving + comparator)"),
         list(END_USE_THRESHOLDS.keys()),
@@ -5305,9 +5311,10 @@ with tab_tech:
         # key: l'aggregazione DB (più in alto nello script) legge da qui la
         # destinazione CORRENTE via _active_end_use().
         key="end_use_sel",
-        help=_t("RED III + D.Lgs. 5/2026: 80% per elettricita'/calore (impianto nuovo ≥1/1/2026), 70% per esistenti <10 MW primi 15 anni, 65% per trasporti. Il comparator fossile (80 per rete/calore, 94 per trasporti) viene aggiornato di conseguenza."),
+        help=_t("DM 2022: altri usi 80%, trasporti 65%; comparatori rispettivamente 80 e 94. BioGNL non modellato; basi energetiche e prove UNI da verificare."),
     )
     ghg_threshold = END_USE_THRESHOLDS[end_use]
+    st.warning(_t("Solo simulazione gestionale: la conformità non è valutabile senza basi energetiche dei fattori, partite, criteri di ammissibilità, titolo autorizzativo, prove di stoccaggio e off-gas. Per BioGNL manca il percorso dedicato."))
     # FOSSIL_COMPARATOR (uppercase) e' una COSTANTE = 80 (RED III rete/calore).
     # Il valore attivo derivato da end_use vive come var locale + session_state,
     # cosi' che gli altri tab e _render_daily_ops_panel leggano il comparator
@@ -5367,7 +5374,7 @@ with tab_tech:
         )
     st.caption(_t(
         "📋 Dati giornalieri (biomasse, ore, REMI) indipendenti dal tab Standard. "
-        "Conformità DM 2022 verificata sul totale mensile."
+        "Simulazione mensile DM 2022; conformità non valutabile senza evidenze."
     ))
     _render_daily_ops_panel(_key_prefix="tech_")
 
@@ -5383,12 +5390,19 @@ with tab_plan:
     # Fallback alla costante FOSSIL_COMPARATOR=80 al primo run (session_state vuoto).
     fossil_comparator = st.session_state.get("fossil_comparator_active", FOSSIL_COMPARATOR)
     st.divider()
-    st.header(_t("🧬 DM 2022 — Configurazione Impianto & Incentivi"))
+    st.header(_t("🧬 Configurazione impianto e scenari economici"))
+    st.info(_t("Nuovi progetti: nessun incentivo PNRR automatico. La Legge 30 dicembre 2026 n. 242, art. 1, commi 468–471, prevede una nuova misura per usi non trasporto, escluso il termoelettrico, da attuare con decreto entro 60 giorni e subordinata all’approvazione europea. Non sono ancora operative tariffe o contributi automatici nel simulatore."))
+    st.caption(_t("Nuovo schema: tariffa operativa con componenti del prezzo gas; contributo fino al 40% dei costi ammissibili. Stanziamenti: 100 milioni nel 2028 e 300 milioni annui nel 2029 e 2030. Non costituisce ammissione al sostegno.") + " [Fonte GU](https://www.gazzettaufficiale.it/eli/id/2026/12/30/26G00262/sg)")
+    bp_pnrr_declared = st.checkbox(_t("Simula un impianto con concessione storica DM 2022 / PNRR già assegnata"), value=False, key="bp_historical_pnrr_awarded")
+    bp_pnrr_reference = st.text_input(_t("Riferimento concessione storica dichiarata (fittizio in demo)"), value="", key="bp_historical_pnrr_reference", disabled=not bp_pnrr_declared, help=_t("Il simulatore non verifica il documento di concessione. Non inserire dati reali nella demo."))
+    bp_historical_pnrr_awarded = bool(bp_pnrr_declared and bp_pnrr_reference.strip())
+    if bp_pnrr_declared and not bp_historical_pnrr_awarded:
+        st.warning(_t("Riferimento non indicato: nessuna tariffa o concessione storica applicata."))
 
     # ── 1. TIPOLOGIA IMPIANTO ──────────────────────────────────────────
     st.subheader("🏭 " + _t("Tipologia impianto"))
     st.caption(_t(
-        "La tipologia determina la **tariffa di riferimento** base a cui si partecipa all'asta GSE. "
+        "La tipologia determina il riferimento storico delle aste DM 2022; non è una tariffa disponibile per nuovi progetti. "
         "Nuova costruzione e ampliamento hanno la tariffa più alta; "
         "riconversione parziale la più bassa (impianto CHP esistente che dedica parte del biogas a biometano)."
     ))
@@ -5411,7 +5425,7 @@ with tab_plan:
     st.subheader("🎯 " + _t("Destinazione d'uso biometano"))
     st.caption(_t(
         "La destinazione d'uso determina la **soglia GHG saving** richiesta (RED III) "
-        "e il comparator fossile. Non cambia la tariffa base ma può aprire accesso a mercati diversi."
+        "e il comparatore fossile storico DM 2022; non prova ammissibilità al nuovo sostegno."
     ))
 
     bp_dest_use = st.selectbox(
@@ -5427,7 +5441,7 @@ with tab_plan:
     )
     _dest_info = BP_DEST_USE[bp_dest_use]
     st.info(
-        f"📋 **Soglia GHG saving RED III**: ≥ {fmt_it(_dest_info['ghg_thr']*100, 0, '%')} · "
+        f"📋 **Soglia tecnica di simulazione DM 2022 / RED III**: ≥ {fmt_it(_dest_info['ghg_thr']*100, 0, '%')} · "
         f"**Comparator fossile**: {fmt_it(_dest_info['cmp'], 0)} gCO₂/MJ"
     )
 
@@ -5459,13 +5473,13 @@ with tab_plan:
         index=_mecca_default,
         horizontal=True,
         help=_t(
-            "• **TO (Omnicomprensiva)**: GSE ritira il biometano e le GO — disponibile solo ≤ 250 Smc/h in rete con obbligo di connessione terzi. Incasso garantito.\n"
+            "• **TO (Omnicomprensiva)**: GSE ritira il biometano e le GO — disponibile solo ≤ 250 Smc/h in rete con obbligo di connessione terzi. Condizioni della concessione storica da verificare.\n"
             "• **TP (Premio)**: il produttore vende il gas sul mercato autonomamente; l'incentivo = TR_aggiudicata − (prezzo_gas_PSV + valore_GO). Più flessibile ma esposto al mercato."
         ),
-        key="bp_mecca",
+        key="bp_mecca", disabled=not bp_historical_pnrr_awarded,
     )
 
-    if bp_mecca == BP_MECCA_TP:
+    if bp_historical_pnrr_awarded and bp_mecca == BP_MECCA_TP:
         _col_g, _col_go = st.columns(2)
         with _col_g:
             bp_prezzo_gas = st.number_input(
@@ -5488,27 +5502,27 @@ with tab_plan:
         bp_prezzo_go  = BP_PREZZO_GO_DEFAULT
 
     # ── 4. TARIFFA BASE + RIBASSO ──────────────────────────────────────
-    st.subheader("💰 " + _t("Tariffa di riferimento & ribasso d'asta"))
+    st.subheader("💰 " + _t("Prezzo di vendita ipotetico / tariffa storica"))
 
     _tr_auto = BP_TARIFFE_REF[bp_plant_type][_fascia]
     st.caption(
-        f"📐 **TR normativa** ({BP_PLANT_TYPES[bp_plant_type]['label']} · {_fascia_label}): "
+        f"📐 **Riferimento storico DM 2022 (non operativo per nuovi progetti)** ({BP_PLANT_TYPES[bp_plant_type]['label']} · {_fascia_label}): "
         f"**{fmt_it(_tr_auto, 1)} €/MWh** "
         f"(fonte: DM 15/9/2022 + adeguamento ISTAT 4° bando PNRR)"
     )
 
     # Segue la TR normativa (tipo + fascia) finché l'utente non la modifica.
-    _follow_auto_default("bp_tariffa_base_input", float(_tr_auto))
+    _follow_auto_default("bp_tariffa_base_input", float(_tr_auto) if bp_historical_pnrr_awarded else float(BP_PREZZO_GAS_DEFAULT))
     # CAPEX di default del tipo impianto: allineato QUI perché l'hero KPI
     # (più sotto) lo legge prima del «Business Plan completo» che lo mostra.
     _follow_auto_default("bp_input_capex", _bp_capex_default(bp_plant_type))
     bp_tariffa_eur_mwh = st.number_input(
-        _t("Tariffa di riferimento [€/MWh] — modificabile"),
-        min_value=50.0, max_value=300.0,
+        _t("Tariffa storica dichiarata [€/MWh]" if bp_historical_pnrr_awarded else "Prezzo di vendita illustrativo [€/MWh] — modificabile"),
+        min_value=0.0, max_value=300.0,
         step=0.5,
         help=_t(
-            "Valore normativo pre-calcolato in base alla tipologia e alla fascia produttiva. "
-            "Modificalo se hai ricevuto una TR diversa dal GSE o per scenari what-if."
+            "Scenario economico modificabile; il prezzo illustrativo non è una quotazione corrente né incentivo. "
+            "Se concessione storica dichiarata, inserire la tariffa effettiva del provvedimento."
         ),
         key="bp_tariffa_base_input",
     )
@@ -5517,38 +5531,20 @@ with tab_plan:
         min_value=0.0, max_value=30.0,
         value=BP_RIBASSO_DEFAULT_PCT, step=0.5,
         help=_t("Ribasso offerto in fase di asta GSE. Tariffa aggiudicata = TR × (1 − ribasso/100)."),
-        key="bp_ribasso",
+        key="bp_ribasso", disabled=not bp_historical_pnrr_awarded,
     )
-    _tr_aggiudicata = bp_tariffa_eur_mwh * (1.0 - bp_ribasso_pct / 100.0)
+    _tr_aggiudicata = bp_tariffa_eur_mwh * (1.0 - (bp_ribasso_pct if bp_historical_pnrr_awarded else 0.0) / 100.0)
 
     # ── 5. PREMI CUMULABILI ────────────────────────────────────────────
-    st.subheader("🏆 " + _t("Premi cumulabili"))
-    st.caption(_t(
-        "⚠️ **Importante**: i valori €/MWh qui sotto NON sono quote fisse "
-        "previste dal DM 15/9/2022, ma **stime indicative** del beneficio "
-        "economico aggiuntivo ottenibile per due categorie di impianto: "
-        "(1) biometano **avanzato** (matrici Allegato IX RED III) con accesso "
-        "al mercato CIC, (2) upgrading con tecnologie qualificate "
-        "(maggior saving GHG → premi indiretti). "
-        "Personalizza i valori in base al tuo contratto specifico, all'andamento "
-        "del mercato CIC e ai requisiti del bando GSE di riferimento."
-    ))
+    st.subheader("🏆 " + _t("Premi commerciali ipotetici (nessuna garanzia)"))
+    st.caption(_t("Premi commerciali puramente ipotetici, non incentivazione normativa. Inserirli solo in uno scenario con un contratto o un’ipotesi commerciale esplicita; la classificazione Allegato IX da sola non prova qualifica del biometano o premio. Nessun premio è attivo di default."))
 
     _col_pm, _col_pu = st.columns(2)
     with _col_pm:
         bp_premio_matrice_on = st.checkbox(
-            f"🌿 {_t('Premio matrice avanzata')} (+{fmt_it(BP_PREMIO_MATRICE_DEFAULT, 0)} €/MWh)",
-            value=True,
-            help=_t(
-                "Stima del beneficio economico aggiuntivo per impianti che operano "
-                "in modalità **biometano avanzato** (> 70% in massa di feedstock "
-                "Annex IX RED III: sottoprodotti agricoli, effluenti zootecnici, "
-                "FORSU, ecc.). Il beneficio reale dipende dal contratto specifico "
-                "e dal valore di mercato dei CIC (Certificati di Immissione in "
-                "Consumo) per il settore trasporti — variabile tipicamente "
-                "60-120 €/CIC. NON è una quota fissa garantita dal DM 2022. "
-                "La quota Annex IX viene verificata nel tab «🥧 Mix annuale»."
-            ),
+            f"🌿 {_t('Premio commerciale matrice')} (+{fmt_it(BP_PREMIO_MATRICE_DEFAULT, 0)} €/MWh)",
+            value=False,
+            help=_t("Premio commerciale ipotetico dichiarato dall’utente. Nessun premio automatico in base alla quota di matrici Allegato IX; verificare contratto e classificazione."),
             key="bp_pm_on",
         )
         bp_premio_matrice_eur = st.number_input(
@@ -5557,7 +5553,7 @@ with tab_plan:
             value=BP_PREMIO_MATRICE_DEFAULT, step=0.5,
             key="bp_pm_val",
             disabled=not bp_premio_matrice_on,
-            help=_t("Inserisci il valore stimato del premio matrice avanzata (€/MWh). Questo valore si somma alla tariffa di riferimento.")
+            help=_t("Inserisci un differenziale commerciale ipotetico (€/MWh). Si somma al prezzo simulato; nessun diritto all’incentivo.")
         )
 
     with _col_pu:
@@ -5565,8 +5561,8 @@ with tab_plan:
         _upg_opt = st.session_state.get("upgrading_opt_saved", "")
         _upg_premio_auto = any(t in _upg_opt for t in BP_PREMIO_UPGRADING_TECNO)
         bp_premio_upg_on = st.checkbox(
-            f"⚙️ {_t('Premio upgrading qualificato')} (+{fmt_it(BP_PREMIO_UPGRADING_DEFAULT, 0)} €/MWh)",
-            value=_upg_premio_auto,
+            f"⚙️ {_t('Premio commerciale upgrading')} (+{fmt_it(BP_PREMIO_UPGRADING_DEFAULT, 0)} €/MWh)",
+            value=False,  # nessun premio automatico senza verifica contrattuale
             help=_t(
                 "Stima del beneficio economico INDIRETTO per impianti con "
                 "tecnologie upgrading qualificate (membrane o amminico chimico, "
@@ -5590,20 +5586,33 @@ with tab_plan:
 
     # Premio PNRR conto capitale
     st.markdown("---")
-    bp_pnrr_pct = st.number_input(
-        "🇪🇺 " + _t("Contributo PNRR conto capitale [%]"),
-        min_value=0.0, max_value=65.0,
+    _bp_pnrr_input = st.number_input(
+        "🇪🇺 " + _t("Quota PNRR storica dichiarata [%]"),
+        min_value=0.0, max_value=40.0,
         value=BP_PNRR_QUOTA_PCT_DEFAULT, step=1.0,
         help=_t(
-            f"Quota contributo a fondo perduto su CAPEX ammissibile (cap massimale GSE "
-            f"{fmt_it(BP_MASSIMALE_SPESA_EUR_PER_SMCH, 0)} €/Smc/h). "
-            "Default 40% (M2C2 PNRR). Aumenta a 50-60% per aree del Sud (ZES/deroghe regionali)."
+            "Solo concessioni storiche DM 2022 già assegnate, dichiarate dall’utente; non disponibile per nuovi progetti. "
+            "Ammissibilità, massimale e condizioni da verificare nei documenti GSE."
         ),
         # La key era "bp_pnrr" mentre il contesto dell'Excel consolidato
         # legge "bp_pnrr_pct": l'export restava inchiodato al 40% di default
         # anche dopo che l'utente cambiava la quota. Nomi allineati.
-        key="bp_pnrr_pct",
+        key="bp_pnrr_pct", disabled=not bp_historical_pnrr_awarded,
     )
+    bp_pnrr_pct = float(_bp_pnrr_input) if bp_historical_pnrr_awarded else 0.0
+    bp_eligible_capex = st.number_input(
+        _t("CAPEX ammissibile ipotizzato [€]"), min_value=0.0, value=0.0,
+        step=10000.0, key="bp_eligible_capex_eur", disabled=not bp_historical_pnrr_awarded,
+        help=_t("Importo da documentare. Zero = nessun contributo stimato."),
+    )
+    bp_grant_ceiling_input = st.number_input(
+        _t("Massimale contributo ipotizzato [€]"), min_value=0.0, value=0.0,
+        step=10000.0, key="bp_grant_ceiling_eur", disabled=not bp_historical_pnrr_awarded,
+        help=_t("Zero = massimale non specificato; il calcolo resta ipotetico."),
+    )
+    bp_grant_ceiling = float(bp_grant_ceiling_input) if bp_grant_ceiling_input > 0 else None
+    if not bp_historical_pnrr_awarded or bp_eligible_capex <= 0:
+        st.info(_t("Contributo PNRR storico stimato zero: manca una concessione dichiarata con riferimento e/o CAPEX ammissibile."))
 
     # ── RIEPILOGO TARIFFA ──────────────────────────────────────────────
     _tot_premi = (
@@ -5612,10 +5621,10 @@ with tab_plan:
     )
     _tariffa_lorda = _tr_aggiudicata + _tot_premi
 
-    if bp_mecca == BP_MECCA_TP:
+    if bp_historical_pnrr_awarded and bp_mecca == BP_MECCA_TP:
         _tariffa_netta_tp = _tariffa_lorda - bp_prezzo_gas - bp_prezzo_go
         _recap_line = (
-            f"**TR aggiudicata** {fmt_it(_tr_aggiudicata, 1)} + "
+            f"**TR storica dichiarata** {fmt_it(_tr_aggiudicata, 1)} + "
             f"**Premi** {fmt_it(_tot_premi, 1)} = "
             f"**{fmt_it(_tariffa_lorda, 1)} €/MWh lorda** → "
             f"TP netta = {fmt_it(_tariffa_lorda, 1)} − {fmt_it(bp_prezzo_gas, 1)} (gas) − "
@@ -5623,15 +5632,18 @@ with tab_plan:
             f"**{fmt_it(_tariffa_netta_tp, 1)} €/MWh netta incentivo**"
         )
         bp_tariffa_eff = _tariffa_lorda   # per BP: usiamo lorda (gas venduto separatamente)
-    else:
+    elif bp_historical_pnrr_awarded:
         _recap_line = (
-            f"**TR aggiudicata** {fmt_it(_tr_aggiudicata, 1)} + "
+            f"**TR storica dichiarata** {fmt_it(_tr_aggiudicata, 1)} + "
             f"**Premi** {fmt_it(_tot_premi, 1)} = "
             f"**{fmt_it(_tariffa_lorda, 1)} €/MWh** (TO — tutto incluso, GSE ritira gas + GO)"
         )
         bp_tariffa_eff = _tariffa_lorda
 
-    st.success(f"📐 **Riepilogo tariffa**: " + _recap_line + f" · Durata: **{BP_DURATA_TARIFFA_ANNI} anni**")
+    else:
+        bp_tariffa_eff = _tariffa_lorda
+        _recap_line = f"**Prezzo illustrativo** {fmt_it(bp_tariffa_eur_mwh, 1)} + premi commerciali ipotizzati {fmt_it(_tot_premi, 1)} = **{fmt_it(bp_tariffa_eff, 1)} €/MWh**; nessuna tariffa incentivante."
+    st.info(f"📐 **Riepilogo scenario economico**: " + _recap_line + f" · Orizzonte simulazione: **{BP_DURATA_TARIFFA_ANNI} anni**")
 
     # Ricavi del consuntivo DB con la tariffa d'impianto appena definita
     # (usati dagli export del tab Risultati).
@@ -5647,6 +5659,7 @@ with tab_plan:
     # 🎯 HERO ECONOMICO — KPI principali sempre visibili in cima alla
     # sezione Business Plan. Calcolati dal Business Plan engine
     # `core.business_plan.build_business_plan()`.
+    st.caption(_t("Contributo PNRR storico simulabile soltanto con concessione dichiarata, riferimento, CAPEX ammissibile e condizioni da verificare."))
     # =================================================================
     try:
         from core.business_plan import (
@@ -5677,6 +5690,10 @@ with tab_plan:
             capex_eur_per_smch=float(_ss.get("bp_input_capex", _capex_unit)),
             opex_eur_per_smch_year=float(_ss.get("bp_input_opex", _opex_unit)),
             pnrr_quota_pct=float(bp_pnrr_pct),
+            eligible_capex_eur=float(bp_eligible_capex),
+            grant_ceiling_eur=bp_grant_ceiling,
+            historical_pnrr_awarded=bp_historical_pnrr_awarded,
+            historical_pnrr_reference=bp_pnrr_reference if bp_historical_pnrr_awarded else None,
             leverage_pct=float(_ss.get("bp_input_leverage", _H_LEV)),
             interest_rate_pct=float(_ss.get("bp_input_rate", _H_RATE)),
             loan_duration_years=int(_ss.get("bp_input_loan", _H_LOAN)),
@@ -5693,7 +5710,7 @@ with tab_plan:
         _hero_cols[1].metric(
             _t("CAPEX totale"),
             f"{fmt_it(_bp_hero.capex_total / 1_000_000, 1)}M €",
-            help=_t("Investimento totale stimato per la realizzazione dell'impianto chiavi in mano, comprensivo di costi forfait e PNRR.")
+            help=_t("Investimento totale stimato per la realizzazione dell'impianto chiavi in mano, comprensivo di costi forfait, prima di eventuale contributo storico.")
         )
         _hero_cols[2].metric(
             "IRR Equity",
@@ -5708,7 +5725,7 @@ with tab_plan:
         _hero_cols[4].metric(
             _t("Payback"),
             f"{_bp_hero.payback_years:.1f} {_t('anni')}" if _bp_hero.payback_years else "—",
-            help=_t("Tempo di recupero (in anni) del capitale proprio investito, al netto del finanziamento e del PNRR.")
+            help=_t("Tempo di recupero (in anni) del capitale proprio investito, al netto del finanziamento e di eventuale contributo storico.")
         )
         st.caption("ℹ️ " + _t(
             "KPI economici con gli stessi parametri del **💼 Business Plan completo** "
@@ -5852,9 +5869,13 @@ with tab_results:
                 "APP_MODE_LABEL": _MODE["label"], "end_use": end_use,
                 "bp_tariffa_eff_mwh": float(tariffa_media_ponderata), "bp_ore_anno": 8500.0,
                 "bp_durata_tariffa": BP_DURATA_TARIFFA_ANNI,
-                "bp_pnrr_pct": st.session_state.get("bp_pnrr_pct", 40.0),
+                "bp_pnrr_pct": bp_pnrr_pct,
+                "historical_pnrr_awarded": bp_historical_pnrr_awarded,
+                "historical_pnrr_reference": bp_pnrr_reference if bp_historical_pnrr_awarded else None,
+                "bp_eligible_capex_eur": float(bp_eligible_capex),
+                "bp_grant_ceiling_eur": bp_grant_ceiling,
                 "bp_tax_rate_pct": BP_TAX_RATE_PCT, "bp_ammort_anni": BP_AMMORTAMENTO_ANNI,
-                "bp_npv_disc_rate_pct": 6.0, "bp_massimale_eur_per_smch": BP_MASSIMALE_SPESA_EUR_PER_SMCH,
+                "bp_npv_disc_rate_pct": float(st.session_state.get("bp_input_discount", 6.0)), "bp_massimale_eur_per_smch": BP_MASSIMALE_SPESA_EUR_PER_SMCH,
                 "NM3_TO_MWH": NM3_TO_MWH, "lang": _LANG,
                 "yield_audit_rows": list(_yield_audit_rows), "effective_yields": dict(_EFFECTIVE_YIELDS),
                 "emission_audit_rows": list(_emission_audit_rows), "emission_overrides": dict(_EMISSION_OVERRIDES),
@@ -5891,7 +5912,7 @@ with tab_results:
                 "sm3_gross": st.session_state.get("monthly_sm3_gross", 0.0),
                 "sm3_netti": st.session_state.get("monthly_sm3_netti", 0.0),
                 "saving_threshold_pct": float(ghg_threshold) * 100.0 if ghg_threshold else 80.0,
-                "sustainability_basis": "LORDO (RED III All. V Parte C)",
+                "sustainability_basis": "LORDO (RED III All. VI Parte B)",
                 "suppliers_registry": st.session_state.get("suppliers_registry", []),
             }
 
@@ -5959,6 +5980,7 @@ with tab_results:
                     _r["eec usato"], _r["esca usato"],
                     _r["etd usato"], _r["ep usato"],
                     _r.get("Crediti extra", 0.0),
+                    e_l=_r.get("e_l usato", 0.0),
                 )
 
         st.markdown("##### 🧬 Audit fattori emissivi (relazione tecnica vs standard)")
@@ -6001,11 +6023,12 @@ with tab_plan:
     _pending_opt = st.session_state.pop("_pending_optimization", None)
     if _pending_opt is not None:
         _opt_active_hash = str(hash(tuple(sorted(active_feeds))))[:8]
+        _opt_year, _opt_plant = _active_do_period()
         if _pending_opt.get("is_mono"):
             mono = _pending_opt["mono"]
             others = [n for n in active_feeds if n != mono]
             st.session_state["fixed_multiselect"] = others
-            new_state_key = f"mens_in_1unk_{_opt_active_hash}_{'-'.join(others)}"
+            new_state_key = f"mens_in_1unk_{_opt_active_hash}_{_opt_year}_{_opt_plant}_{'-'.join(others)}"
             rows_init = []
             for mm, hh in zip(MONTHS, MONTH_HOURS):
                 r = {"Mese": mm, "Ore": hh}
@@ -6015,7 +6038,7 @@ with tab_plan:
             st.session_state[new_state_key] = pd.DataFrame(rows_init)
         else:
             st.session_state["fixed_multiselect"] = list(_pending_opt["unused"])
-            new_state_key = f"mens_in_2unk_{_opt_active_hash}_{'-'.join(_pending_opt['unused'])}"
+            new_state_key = f"mens_in_2unk_{_opt_active_hash}_{_opt_year}_{_opt_plant}_{'-'.join(_pending_opt['unused'])}"
             rows_init = []
             for mm, hh in zip(MONTHS, MONTH_HOURS):
                 r = {"Mese": mm, "Ore": hh}
@@ -6196,7 +6219,7 @@ with tab_plan:
             if df_db_idx is not None and _m in df_db_idx.index:
                 db_row = df_db_idx.loc[_m]
                 ore_db = float(db_row.get("Ore", 0.0) or 0.0)
-                row["Ore"] = int(round(ore_db)) if ore_db > 0 else _hd
+                row["Ore"] = int(round(ore_db))  # 0 ore registrate restano 0
                 for _f in fixed_feeds_l:
                     v = float(db_row.get(_f, 0.0) or 0.0) if _f in db_row.index else 0.0
                     row[_f] = v
@@ -6347,8 +6370,8 @@ with tab_plan:
 
         summary = ghg_summary(all_masses, aux_factor, ep_total, fossil_comparator)
 
-        # Validita' - DUE CONDIZIONI OBBLIGATORIE:
-        #   (1) saving GHG >= soglia RED III (80/70/65% a seconda uso finale),
+        # Controlli numerici di simulazione (non attestazione di conformità):
+        #   (1) saving GHG >= soglia RED III (80/65% DM 2022 a seconda dell’uso finale),
         #       calcolato su biometano LORDO (anche la quota autoconsumata dagli
         #       ausiliari CHP+caldaia deve essere rinnovabile per >=80%).
         #   (2) produzione netta <= plant_net_smch (taglia autorizzata).
@@ -6358,8 +6381,10 @@ with tab_plan:
         prod_ok = net_smch <= plant_net_smch + 0.5   # tolleranza +0.5 Sm3/h
         target_hit = abs(net_smch - plant_net_smch) < 0.5
 
-        if saving_ok and prod_ok:
-            validita = "✅ Valido"
+        if end_use in (_CONST.DM2022_LNG_LABEL, _CONST.DM2022_UNSPECIFIED_LABEL):
+            validita = "⚠️ Percorso trasporti non valutabile"
+        elif saving_ok and prod_ok:
+            validita = "✅ Soglia simulata raggiunta"
         else:
             motivi = []
             if not saving_ok:
@@ -6372,7 +6397,7 @@ with tab_plan:
                     f"netti {fmt_it(net_smch, 1)} > "
                     f"{fmt_it(plant_net_smch, 0)} Sm³/h (over-autorizz.)"
                 )
-            validita = "❌ Non valido: " + "; ".join(motivi)
+            validita = "❌ Soglia simulata non raggiunta: " + "; ".join(motivi)
 
         if saving_ok and prod_ok and not target_hit:
             stato = (
@@ -6984,7 +7009,7 @@ with tab_plan:
             # === Aggiunge contesto Business Plan ===
             # Tariffa effettiva DM 2022 (€/MWh) per la sheet "Business Plan".
             _bp_tariffa_mwh = (
-                float(bp_tariffa_eff) if bp_result is not None else 131.0
+                float(bp_tariffa_eff) if bp_result is not None else 0.0
             )
 
             # Ore anno default 8500 (puo' essere editato in Excel)
@@ -7004,11 +7029,15 @@ with tab_plan:
 
                 "bp_durata_tariffa":         BP_DURATA_TARIFFA_ANNI,
                 "bp_pnrr_pct":               bp_pnrr_pct,
+                "historical_pnrr_awarded": bp_historical_pnrr_awarded,
+                "historical_pnrr_reference": bp_pnrr_reference if bp_historical_pnrr_awarded else None,
+                "bp_eligible_capex_eur":      float(bp_eligible_capex),
+                "bp_grant_ceiling_eur":       bp_grant_ceiling,
 
 
                 "bp_tax_rate_pct":           BP_TAX_RATE_PCT,
                 "bp_ammort_anni":            BP_AMMORTAMENTO_ANNI,
-                "bp_npv_disc_rate_pct":      6.0,
+                "bp_npv_disc_rate_pct":      float(st.session_state.get("bp_input_discount", 6.0)),
                 "bp_massimale_eur_per_smch": BP_MASSIMALE_SPESA_EUR_PER_SMCH,
                 # CAPEX/OPEX breakdown rimosso
                 "NM3_TO_MWH":                NM3_TO_MWH,
@@ -7071,6 +7100,10 @@ with tab_plan:
             "bp_ribasso_pct": bp_ribasso_pct,
             "bp_tariffa_eff": bp_tariffa_eff,
             "bp_pnrr_pct": bp_pnrr_pct,
+            "historical_pnrr_awarded": bp_historical_pnrr_awarded,
+            "historical_pnrr_reference": bp_pnrr_reference if bp_historical_pnrr_awarded else None,
+            "bp_eligible_capex_eur": float(bp_eligible_capex),
+            "bp_grant_ceiling_eur": bp_grant_ceiling,
 
 
 
@@ -7121,7 +7154,7 @@ with tab_plan:
             "sm3_gross":                 st.session_state.get("monthly_sm3_gross", 0.0),
             "sm3_netti":                 st.session_state.get("monthly_sm3_netti", 0.0),
             "saving_threshold_pct":      float(ghg_threshold) * 100.0 if ghg_threshold else 80.0,
-            "sustainability_basis":      "LORDO (RED III All. V Parte C)",
+            "sustainability_basis":      "LORDO (RED III All. VI Parte B)",
             # Registro fornitori biomassa (UNI/TS 11567 cap. 2-3)
             "suppliers_registry":        st.session_state.get("suppliers_registry", []),
         }
@@ -7336,10 +7369,9 @@ with tab_plan:
                 # impostato in «DM 2022 — Incentivi» (bp_pnrr_pct); qui viene
                 # ereditato per coerenza, così l'utente non vede due percentuali
                 # diverse sullo stesso impianto.
-                _bp_pnrr = float(st.session_state.get(
-                    "bp_pnrr_pct", BP_PNRR_QUOTA_PCT_DEFAULT))
-                st.metric("🇪🇺 PNRR " + _t("a fondo perduto"), f"{_bp_pnrr:.0f}%")
-                st.caption(_t("Impostato in «DM 2022 — Incentivi»"))
+                _bp_pnrr = float(bp_pnrr_pct)
+                st.metric("🇪🇺 " + _t("PNRR storico dichiarato"), f"{_bp_pnrr:.0f}%")
+                st.caption(_t("Contributo zero per nuovi progetti. Parametri storici dichiarati in Configurazione impianto; nessuna verifica della concessione."))
             with _bpc2:
                 st.markdown("**" + _t("Costi operativi (OPEX)") + "**")
                 _bp_opex_unit = st.number_input(
@@ -7385,6 +7417,10 @@ with tab_plan:
             capex_eur_per_smch=_bp_capex_unit,
             opex_eur_per_smch_year=_bp_opex_unit,
             pnrr_quota_pct=_bp_pnrr,
+            eligible_capex_eur=float(bp_eligible_capex),
+            grant_ceiling_eur=bp_grant_ceiling,
+            historical_pnrr_awarded=bp_historical_pnrr_awarded,
+            historical_pnrr_reference=bp_pnrr_reference if bp_historical_pnrr_awarded else None,
             leverage_pct=_bp_leverage,
             interest_rate_pct=_bp_rate,
             loan_duration_years=int(_bp_loan),
@@ -7399,7 +7435,7 @@ with tab_plan:
                       f"{fmt_it(_bp.capex_total / 1_000_000, 2)} M€")
         _bpk2.metric(_t("Equity richiesto"),
                       f"{fmt_it(_bp.capex_equity / 1_000_000, 2)} M€",
-                      delta=f"PNRR: {fmt_it(_bp.pnrr_grant / 1_000_000, 2)} M€"
+                      delta=f"PNRR storico: {fmt_it(_bp.pnrr_grant / 1_000_000, 2)} M€"
                             if _bp.pnrr_grant > 0 else None)
         _bpk3.metric("IRR Equity",
                       f"{_bp.irr_equity * 100:.1f}%"
@@ -7484,6 +7520,10 @@ with tab_plan:
                 "inflation_pct": _bp_inflation,
                 "discount_rate_pct": _bp_discount,
                 "pnrr_pct": _bp_pnrr,
+                "historical_pnrr_awarded": bp_historical_pnrr_awarded,
+                "historical_pnrr_reference": bp_pnrr_reference if bp_historical_pnrr_awarded else None,
+                "eligible_capex_eur": float(bp_eligible_capex),
+                "grant_ceiling_eur": bp_grant_ceiling,
                 "lang": _LANG,
             }
             _bp_pdf_buf = build_business_plan_pdf(_bp, _bp_meta)
@@ -7570,58 +7610,59 @@ with st.sidebar:
         else:
             st.caption(_t("Manuale non disponibile."))
     # ── CTA marketing: richiesta demo / contatto ───────────────────────────
-    with st.expander("📩 " + _t("Richiedi una demo"), expanded=False):
-        st.caption(_t(
-            "Vuoi una demo guidata, un account di prova o una valutazione "
-            "per il tuo impianto? Lascia i tuoi dati: ti ricontatto io."
-        ))
-        with st.form("lead_demo_form", clear_on_submit=False):
-            _lead_name = st.text_input(_t("Nome e cognome"), key="lead_name")
-            _lead_email = st.text_input(_t("Email"), key="lead_email")
-            _lead_company = st.text_input(
-                _t("Azienda / Impianto"), key="lead_company"
+    if not _is_demo_mode_ui():
+        with st.expander("📩 " + _t("Richiedi una demo"), expanded=False):
+            st.caption(_t(
+                "Vuoi una demo guidata, un account di prova o una valutazione "
+                "per il tuo impianto? Lascia i tuoi dati: ti ricontatto io."
+            ))
+            with st.form("lead_demo_form", clear_on_submit=False):
+                _lead_name = st.text_input(_t("Nome e cognome"), key="lead_name")
+                _lead_email = st.text_input(_t("Email"), key="lead_email")
+                _lead_company = st.text_input(
+                    _t("Azienda / Impianto"), key="lead_company"
+                )
+                _lead_msg = st.text_area(
+                    _t("Messaggio (opzionale)"), key="lead_msg", height=80
+                )
+                _lead_submit = st.form_submit_button(
+                    "📨 " + _t("Invia richiesta"), width='stretch'
+                )
+            if _lead_submit:
+                if not (_lead_email or "").strip():
+                    st.warning(_t("Inserisci almeno un'email per essere ricontattato."))
+                else:
+                    _saved = _leads.log_lead(
+                        name=_lead_name or "",
+                        email=_lead_email or "",
+                        company=_lead_company or "",
+                        message=_lead_msg or "",
+                        source="in_app_cta",
+                    )
+                    _mailto = _leads.build_mailto(
+                        name=_lead_name or "",
+                        email=_lead_email or "",
+                        company=_lead_company or "",
+                        message=_lead_msg or "",
+                    )
+                    st.success(_t("Richiesta registrata. Grazie!"))
+                    # Canale di recapito affidabile (DB Cloud effimero): mailto
+                    st.markdown(
+                        f"<a href='{_mailto}' target='_blank' "
+                        f"style='display:inline-block; margin-top:6px; padding:8px 14px; "
+                        f"background:#F59E0B; color:#0F172A; font-weight:600; "
+                        f"border-radius:8px; text-decoration:none;'>"
+                        f"✉️ {_html.escape(_t('Conferma via email'))}</a>",
+                        unsafe_allow_html=True,
+                    )
+                    _LOG.info(
+                        "lead_cta_submitted saved_to_db=%s email_present=%s",
+                        _saved, bool((_lead_email or '').strip()),
+                    )
+            st.caption(
+                _t("Oppure scrivimi direttamente:")
+                + f" [{_leads.CONTACT_EMAIL}](mailto:{_leads.CONTACT_EMAIL})"
             )
-            _lead_msg = st.text_area(
-                _t("Messaggio (opzionale)"), key="lead_msg", height=80
-            )
-            _lead_submit = st.form_submit_button(
-                "📨 " + _t("Invia richiesta"), width='stretch'
-            )
-        if _lead_submit:
-            if not (_lead_email or "").strip():
-                st.warning(_t("Inserisci almeno un'email per essere ricontattato."))
-            else:
-                _saved = _leads.log_lead(
-                    name=_lead_name or "",
-                    email=_lead_email or "",
-                    company=_lead_company or "",
-                    message=_lead_msg or "",
-                    source="in_app_cta",
-                )
-                _mailto = _leads.build_mailto(
-                    name=_lead_name or "",
-                    email=_lead_email or "",
-                    company=_lead_company or "",
-                    message=_lead_msg or "",
-                )
-                st.success(_t("Richiesta registrata. Grazie!"))
-                # Canale di recapito affidabile (DB Cloud effimero): mailto
-                st.markdown(
-                    f"<a href='{_mailto}' target='_blank' "
-                    f"style='display:inline-block; margin-top:6px; padding:8px 14px; "
-                    f"background:#F59E0B; color:#0F172A; font-weight:600; "
-                    f"border-radius:8px; text-decoration:none;'>"
-                    f"✉️ {_html.escape(_t('Conferma via email'))}</a>",
-                    unsafe_allow_html=True,
-                )
-                _LOG.info(
-                    "lead_cta_submitted saved_to_db=%s email_present=%s",
-                    _saved, bool((_lead_email or '').strip()),
-                )
-        st.caption(
-            _t("Oppure scrivimi direttamente:")
-            + f" [{_leads.CONTACT_EMAIL}](mailto:{_leads.CONTACT_EMAIL})"
-        )
     with st.expander("📜 " + _t("Termini & Privacy"), expanded=False):
         _legal_t1, _legal_t2, _legal_t3 = st.tabs([
             _t("Privacy"), _t("Termini di Servizio"), _t("Licenza"),

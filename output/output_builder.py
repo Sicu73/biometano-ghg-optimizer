@@ -97,7 +97,7 @@ def build_output_model(ctx: dict) -> dict:
     # --- metadata -----------------------------------------------------------
     app_mode = ctx.get("APP_MODE", "biometano")
     lang = ctx.get("lang", "it")
-    scenario_name = _build_scenario_name(ctx)
+    scenario_name = str(ctx.get("scenario_name") or _build_scenario_name(ctx))
 
     metadata: dict[str, Any] = {
         "software_name": _SOFTWARE_NAME,
@@ -127,6 +127,7 @@ def build_output_model(ctx: dict) -> dict:
             "eec": db_entry.get("eec", 0.0),
             "etd": db_entry.get("etd", 0.0),
             "esca": db_entry.get("esca", 0.0),
+            "e_l": db_entry.get("e_l", 0.0),
             "src": db_entry.get("src", ""),
         })
 
@@ -137,6 +138,8 @@ def build_output_model(ctx: dict) -> dict:
             "ep_total": ep_total,
             "end_use": end_use,
             "ghg_threshold": float(ctx.get("ghg_threshold", 0.80)),
+            "threshold_basis": "simulation_only",
+            "compliance_status": "non_valutabile",
             "fossil_comparator": float(ctx.get("fossil_comparator", 80.0)),
             "upgrading_opt": ctx.get("upgrading_opt", ""),
             "offgas_opt": ctx.get("offgas_opt", ""),
@@ -156,7 +159,8 @@ def build_output_model(ctx: dict) -> dict:
                                  "Sm³ netti", warnings)
     tot_sm3_lordi = _safe_float(ctx.get("tot_sm3_lordi"), monthly_table,
                                  "Sm³ lordi", warnings)
-    tot_mwh = _safe_float(ctx.get("tot_mwh_netti") or ctx.get("tot_mwh"), None,
+    net_primary = ctx.get("tot_mwh_netti")
+    tot_mwh = _safe_float(net_primary if net_primary is not None else ctx.get("tot_mwh"), None,
                            None, warnings)
     # MWh lordi: se non passato dall'app, derivato dai Sm3 lordi.
     # NM3_TO_MWH (core.constants) = 0.00979 MWh/Sm3 (spec rete UNI EN 16723-1, ~98% CH4).
@@ -196,7 +200,7 @@ def build_output_model(ctx: dict) -> dict:
         "Per il biometano viene esposta anche la vista NETTO "
         "(Sm3 netti = Sm3 lordi / aux_factor) come riferimento "
         "informativo aggiuntivo per l'energia effettivamente immessa "
-        "in rete; il vincolo normativo resta sul LORDO."
+        "in rete; in questa simulazione la base scelta è il LORDO."
     )
 
     calculation_summary: dict[str, Any] = {
@@ -206,6 +210,8 @@ def build_output_model(ctx: dict) -> dict:
         "tot_mwh": tot_mwh,
         "tot_mwh_lordi": tot_mwh_lordi,
         "saving_avg": saving_avg,
+        "compliance_status": "non_valutabile",
+        "threshold_basis": "simulation_only",
         "valid_months": int(valid_months) if valid_months is not None else 0,
         "total_revenue": total_revenue,
         # tariffa
@@ -225,6 +231,12 @@ def build_output_model(ctx: dict) -> dict:
     # --- business_plan_table (solo DM 2022) ----------------------------------
     bp_result: dict | None = ctx.get("bp_result")
     business_plan_table = _build_bp_table(bp_result)
+    bp_summary = {key: bp_result[key] for key in ("discount_rate_pct", "eligible_capex_eur", "grant_ceiling_eur", "pnrr_grant", "pnrr_quota_pct", "historical_pnrr_awarded", "historical_pnrr_reference") if isinstance(bp_result, dict) and key in bp_result}
+    if isinstance(bp_result, dict) and not bp_summary.get("historical_pnrr_awarded"):
+        bp_summary["historical_pnrr_awarded"] = False
+        bp_summary["historical_pnrr_reference"] = None
+    if "discount_rate_pct" not in bp_summary and ctx.get("discount_rate_pct") is not None:
+        bp_summary["discount_rate_pct"] = ctx["discount_rate_pct"]
 
     # --- audit_trail (BMT + EF) ----------------------------------------------
     audit_trail = _build_audit_trail(ctx)
@@ -246,8 +258,8 @@ def build_output_model(ctx: dict) -> dict:
     ]
     if invalid_months_list:
         warnings.append(
-            f"Mesi sotto soglia saving RED III "
-            f"({calculation_summary['valid_months']}/12 validi): "
+            f"Mesi con controlli simulati non superati o non valutabili "
+            f"({calculation_summary['valid_months']}/12 controlli superati): "
             f"{', '.join(invalid_months_list)}."
         )
 
@@ -272,6 +284,7 @@ def build_output_model(ctx: dict) -> dict:
         "feedstock_table": feedstock_table,
         "ghg_table": ghg_table,
         "business_plan_table": business_plan_table,
+        "business_plan_summary": bp_summary,
         "audit_trail": audit_trail,
         "warnings": warnings,
         "errors": errors,
@@ -397,22 +410,28 @@ def _build_ghg_table(
             eec  = float(override.get("eec",  db.get("eec",  0.0)))
             etd  = float(override.get("etd",  db.get("etd",  0.0)))
             esca = float(override.get("esca", db.get("esca", 0.0)))
-            ep   = float(override.get("ep",   0.0))
+            ep   = float(override.get("ep", ctx.get("ep_total", 0.0)))
+            e_l = float(override.get("e_l", db.get("e_l", 0.0)))
+            extra = float(override.get("extra", override.get("extra_credits", 0.0)))
             src  = str(override.get("source", "Relazione tecnica reale"))
-            e_tot = float(override.get("e_total", eec + etd - esca + ep))
+            e_tot = eec + e_l + etd + ep - esca - extra
         else:
             eec  = float(db.get("eec",  0.0))
             etd  = float(db.get("etd",  0.0))
             esca = float(db.get("esca", 0.0))
             ep   = float(ctx.get("ep_total", 0.0))
             src  = str(db.get("src", "tabella standard"))
-            e_tot = eec + etd - esca + ep
+            e_l = float(db.get("e_l", 0.0))
+            extra = 0.0
+            e_tot = eec + e_l + etd + ep - esca
         rows.append({
             "biomassa": name,
             "eec": eec,
             "etd": etd,
             "esca": esca,
             "ep": ep,
+            "e_l": e_l,
+            "extra_credits": extra,
             "e_total": e_tot,
             "fonte": src,
             "override_attivo": bool(override),

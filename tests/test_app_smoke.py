@@ -57,8 +57,15 @@ def _clean_streamlit_singletons():
     _reset()
 
 
-def _run(**session_state):
+def _make_demo_app():
+    """Explicit isolated demo only for UI tests; production stays fail-closed."""
     at = AppTest.from_file(APP, default_timeout=TIMEOUT)
+    at.secrets["auth"] = {"demo_mode": True}
+    return at
+
+
+def _run(**session_state):
+    at = _make_demo_app()
     for k, v in session_state.items():
         at.session_state[k] = v
     at.run()
@@ -77,6 +84,9 @@ def tmp_db(tmp_path, monkeypatch):
     """DB SQLite isolato: nessun rischio di toccare data/metaniq_daily.db."""
     db = tmp_path / "metaniq_test.db"
     monkeypatch.setattr(persistence, "_DEFAULT_DB_PATH", str(db))
+    # Explicit synthetic fixture, not the public runtime resolver.
+    monkeypatch.setattr(persistence, "_resolve_db_path", lambda path: path or str(db))
+    monkeypatch.setattr(persistence, "_resolve_tenant", lambda tenant_id, path=None: "synthetic-ui")
     persistence.init_db(str(db))
     return str(db)
 
@@ -319,7 +329,7 @@ def test_sustainability_lot_uses_reported_period_and_mass_balance(tmp_db, monkey
     qty = 150.0
     _seed_year(year, plant, "Liquame suino", qty)
 
-    at = AppTest.from_file(APP, default_timeout=TIMEOUT)
+    at = _make_demo_app()
     at.session_state["do_year"] = year
     at.session_state["do_month"] = month
     at.session_state["do_plant_id"] = plant

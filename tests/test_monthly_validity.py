@@ -135,8 +135,6 @@ def test_month_without_data_is_not_valid():
     assert not str(agg.to_dict()["Validità"]).startswith("✅")
 
 
-def test_threshold_absent_keeps_legacy_behaviour():
-    """Chiamanti che non passano la soglia non devono cambiare esito."""
+def test_threshold_absent_is_not_verifiable():
     agg = _month(FEED_LOW_SAVING, 90.0, _ctx(threshold=None))
-    row = agg.to_dict()
-    assert str(row["Validità"]).startswith("✅")
+    assert "Non verificabile" in agg.validity_label()

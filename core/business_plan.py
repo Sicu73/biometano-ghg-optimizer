@@ -26,6 +26,7 @@ NB: ammortamento lineare 15 anni standard (allineato durata tariffa).
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import math
 from typing import Any
 
 from core.constants import PCI_BIOMETHANE_KWH_SMC
@@ -69,7 +70,7 @@ class BusinessPlan:
     capex_total: float
     capex_equity: float
     capex_debt: float
-    pnrr_grant: float                 # quota a fondo perduto PNRR
+    pnrr_grant: float                 # contributo storico PNRR dichiarato
     opex_year1: float
     durata: int
     rows: list[BPYear] = field(default_factory=list)
@@ -78,6 +79,11 @@ class BusinessPlan:
     npv_project: float = 0.0          # NPV @ discount_rate
     payback_years: float | None = None
     discount_rate_pct: float = 0.0
+    eligible_capex_eur: float | None = None
+    grant_ceiling_eur: float | None = None
+    pnrr_quota_pct: float = 0.0
+    historical_pnrr_awarded: bool = False
+    historical_pnrr_reference: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -94,6 +100,11 @@ class BusinessPlan:
             "npv_project": self.npv_project,
             "payback_years": self.payback_years,
             "discount_rate_pct": self.discount_rate_pct,
+            "eligible_capex_eur": self.eligible_capex_eur,
+            "grant_ceiling_eur": self.grant_ceiling_eur,
+            "pnrr_quota_pct": self.pnrr_quota_pct,
+            "historical_pnrr_awarded": self.historical_pnrr_awarded,
+            "historical_pnrr_reference": self.historical_pnrr_reference,
             "rows": [r.__dict__ for r in self.rows],
         }
 
@@ -188,6 +199,10 @@ def build_business_plan(
     capex_eur_per_smch: float,
     opex_eur_per_smch_year: float,
     pnrr_quota_pct: float = 0.0,
+    eligible_capex_eur: float | None = None,
+    grant_ceiling_eur: float | None = None,
+    historical_pnrr_awarded: bool = False,
+    historical_pnrr_reference: str | None = None,
     durata_tariffa: int = DEFAULT_DURATA_TARIFFA,
     ore_anno: float = DEFAULT_ORE_ANNO,
     pci_kwh_per_smc: float = DEFAULT_PCI_KWH_SMC,
@@ -205,7 +220,10 @@ def build_business_plan(
         tariffa_eur_mwh: tariffa onnicomprensiva o premio finale €/MWh.
         capex_eur_per_smch: investimento per Smc/h capacità nominale (€/Smc/h).
         opex_eur_per_smch_year: OPEX annuo per Smc/h (anno 1, scalerà con inflazione).
-        pnrr_quota_pct: % contributo a fondo perduto PNRR su CAPEX (0-40).
+        pnrr_quota_pct: percentuale del contributo PNRR storico già assegnato.
+        historical_pnrr_awarded: dichiarazione esplicita di assegnazione pregressa.
+        historical_pnrr_reference: riferimento documentale dichiarato, non verificato dal software.
+        Per nuovi progetti non si stima un contributo PNRR né il futuro sostegno.
         leverage_pct: % CAPEX finanziato con debito bancario (0-100).
         interest_rate_pct: tasso interesse finanziamento LT.
         loan_duration_years: durata ammortamento finanziamento (default 12).
@@ -219,12 +237,30 @@ def build_business_plan(
     """
     # CAPEX totale & ripartizione
     capex_total = float(plant_smch) * float(capex_eur_per_smch)
-    # Clamp difensivo: quota PNRR in [0, 100] così capex_net non diventa mai
-    # negativo (uno slider mal configurato o un input >100 farebbe collassare
-    # IRR/NPV). Il cap economico reale (40% M2C2, 50-60% ZES Sud) resta scelta
-    # dell'utente, non imposto qui.
-    _pnrr_pct = max(0.0, min(100.0, float(pnrr_quota_pct)))
-    pnrr_grant = capex_total * _pnrr_pct / 100.0
+    # Nuovi progetti: nessun grant PNRR, neanche se il chiamante passa una
+    # percentuale legacy. Solo una assegnazione storica dichiarata con
+    # riferimento documentale non vuoto abilita la simulazione del contributo.
+    award_ref = (historical_pnrr_reference.strip()
+                 if isinstance(historical_pnrr_reference, str) else "")
+    historical_award = historical_pnrr_awarded is True and bool(award_ref)
+    requested_pct = float(pnrr_quota_pct)
+    if not math.isfinite(requested_pct):
+        raise ValueError("Percentuale contributo non valida")
+    _pnrr_pct = max(0.0, min(100.0, requested_pct)) if historical_award else 0.0
+    # Importi di scenario forniti dall'utente, non massimali normativi.
+    # La dichiarazione non attesta l'ammissibilità legale. Senza CAPEX
+    # ammissibile esplicito, non stimiamo un contributo nemmeno nello storico.
+    if not math.isfinite(capex_total) or capex_total < 0:
+        raise ValueError("CAPEX totale non valido")
+    eligible = None if eligible_capex_eur is None else float(eligible_capex_eur)
+    ceiling = None if grant_ceiling_eur is None else float(grant_ceiling_eur)
+    if eligible is not None and (not math.isfinite(eligible) or not 0 <= eligible <= capex_total):
+        raise ValueError("CAPEX ammissibile deve essere tra zero e CAPEX totale")
+    if ceiling is not None and (not math.isfinite(ceiling) or ceiling < 0):
+        raise ValueError("Massimale contributo non valido")
+    pnrr_grant = (eligible or 0.0) * _pnrr_pct / 100.0
+    if ceiling is not None:
+        pnrr_grant = min(pnrr_grant, ceiling)
     capex_net = capex_total - pnrr_grant
     capex_debt = capex_net * float(leverage_pct) / 100.0
     capex_equity = capex_net - capex_debt
@@ -329,6 +365,11 @@ def build_business_plan(
         npv_project=npv_project,
         payback_years=payback,
         discount_rate_pct=float(discount_rate_pct),
+        eligible_capex_eur=eligible,
+        grant_ceiling_eur=ceiling,
+        pnrr_quota_pct=_pnrr_pct,
+        historical_pnrr_awarded=historical_award,
+        historical_pnrr_reference=award_ref if historical_award else None,
     )
 
 

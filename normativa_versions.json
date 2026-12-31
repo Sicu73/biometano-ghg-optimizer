@@ -1,6 +1,6 @@
 {
   "version": "1.1.0",
-  "last_review": "2026-10-12",
+  "last_review": "2026-12-31",
   "reviewer": "Carlo Sicurini",
   "metadata": {
     "scopo": "Registro centralizzato delle normative biometano/biogas applicate dal software Metan.iQ. Ogni voce documenta i parametri-chiave cablati nel codice e la data di ultima revisione manuale. Aggiornare questo file (commit GitHub) quando si applica una modifica al codice o si segnala una nuova normativa.",
@@ -47,8 +47,8 @@
       "applicato_in_app": true,
       "ultima_revisione": "2026-04-25",
       "valori_chiave": {
-        "soglia_saving_biometano_nuovi_dal_20_11_2023_pct": 80,
-        "soglia_saving_esistenti_lt_10mw_primi_15a_pct": 70,
+        "soglia_saving_biometano_dm2022_altri_usi_pct": 80,
+        "soglia_saving_biometano_dm2022_rete_pct": 80,
         "soglia_saving_trasporti_pct": 65,
         "soglia_saving_chp_pct": 80,
         "comparator_chp_mix_eu_gco2_mj": 183,
@@ -84,8 +84,8 @@
       "valori_chiave": {
         "soglie_e_comparatori": "Allineate a RED III (vedi voce red_iii)"
       },
-      "fonte_url": "https://www.gazzettaufficiale.it/eli/id/2026/01/20/26G00005/sg",
-      "note": "D.Lgs. 9 gennaio 2026, n. 5 — pubblicato in GU n. 15 del 20/01/2026, entrato in vigore il 04/02/2026. Recepisce la Direttiva (UE) 2023/2413 (RED III). Soglie aggiornate in END_USE_THRESHOLDS e COMPARATOR_BY_END_USE."
+      "fonte_url": "https://www.gazzettaufficiale.it/eli/id/2026/01/20/26G00018/sg",
+      "note": "D.Lgs. 9 gennaio 2026, n. 5 — pubblicato in GU n. 15 del 20/01/2026, entrato in vigore il 04/02/2026. Recepisce la Direttiva (UE) 2023/2413 (RED III). Art. 20: art. 42 c.12 d-sexies, biometano rete elettricità/calore/raffrescamento almeno 80%; esistenti <10 MW non applicabile a biometano DM 2022."
     },
     {
       "id": "dm_biometano_2018",
@@ -117,13 +117,32 @@
       "valori_chiave": {
         "BP_TARIFFA_BASE_2026_eur_mwh": 131.0,
         "BP_DURATA_TARIFFA_ANNI": 15,
-        "BP_PNRR_QUOTA_PCT_DEFAULT": 40,
+        "BP_PNRR_QUOTA_PCT_DEFAULT": 0,
+        "quota_massima_storica_pnrr_pct": 40,
         "BP_MASSIMALE_SPESA_EUR_PER_SMCH": 32817.23,
         "tariffa_storica_2024_eur_mwh": 124.48,
         "fattore_aggiornamento_istat_2024_2026": 1.0506
       },
       "fonte_url": "https://www.gazzettaufficiale.it/eli/id/2022/10/15/22A05809/sg",
-      "note": "Tariffa base aggiornata ISTAT 2024-2026 (cumulato ~5,06%). Massimale GSE per CAPEX ammissibile al contributo PNRR (M2C2)."
+      "note": "Riferimenti storici per concessioni DM 2022 già assegnate; non automaticamente applicabili ai nuovi progetti. Quota e tariffa effettive da verificare nel provvedimento di concessione."
+    },
+    {
+      "id": "legge_242_2026_art1_commi_468_471",
+      "titolo": "Legge 30 dicembre 2026, n. 242, art. 1, commi 468–471",
+      "ambito": "Nuovo sostegno biometano non destinato ai trasporti, escluso il termoelettrico",
+      "tipo": "legge",
+      "data_pubblicazione": "2026-12-30",
+      "applicato_in_app": false,
+      "ultima_revisione": "2026-12-31",
+      "valori_chiave": {
+        "decreto_attuativo_giorni": 60,
+        "quota_massima_contributo_pct": 40,
+        "stanziamento_2028_euro": 100000000,
+        "stanziamento_2029_euro": 300000000,
+        "stanziamento_2030_euro": 300000000
+      },
+      "fonte_url": "https://www.gazzettaufficiale.it/eli/id/2026/12/30/26G00262/sg",
+      "note": "Misura informativa, decreto attuativo e approvazione UE necessari. Tariffa operativa con componenti prezzo gas; nessuna tariffa o concessione automatica nel simulatore."
     },
     {
       "id": "dm_biogas_chp_2012",

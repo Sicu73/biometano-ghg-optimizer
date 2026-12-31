@@ -234,8 +234,11 @@ def _build_database(ws, ctx, lang='it'):
     c_lbl.fill = PatternFill("solid", fgColor=SLATE_50)
     c_lbl.alignment = Alignment(horizontal="left", indent=1)
     c_lbl.border = _border_thin()
-    for j in range(n):
-        c_val = ws.cell(row=6, column=2 + j, value=f"='{_t('Piano mensile', lang)}'!$B$9")
+    for j, name in enumerate(feeds):
+        # Zero misurato e valore assente sono casi distinti.
+        override = ctx.get("emission_overrides", {}).get(name, ctx.get("actual_emissions", {}).get(name, {}))
+        ep = override.get("ep")
+        c_val = ws.cell(row=6, column=2 + j, value=float(ep) if ep is not None else f"='{_t('Piano mensile', lang)}'!$B$9")
         c_val.number_format = "0.00"
         c_val.fill = PatternFill("solid", fgColor=SLATE_50)
         c_val.alignment = Alignment(horizontal="right")
@@ -251,7 +254,7 @@ def _build_database(ws, ctx, lang='it'):
         col = 2 + j
         cl = get_column_letter(col)
         c_val = ws.cell(row=7, column=col,
-                        value=f"={cl}3-{cl}4+{cl}5+{cl}6")
+                        value=f"={cl}3-{cl}4+{cl}5+{cl}6+{cl}10-{cl}11")
         c_val.number_format = "0.00"
         c_val.fill = PatternFill("solid", fgColor=AMBER_BG)
         c_val.alignment = Alignment(horizontal="right")
@@ -318,14 +321,22 @@ def _build_database(ws, ctx, lang='it'):
         c_val.font = Font(bold=True, size=9, color=NAVY)
         c_val.border = _border_thin()
 
+    # Componenti distinte per conservare uso del suolo e crediti aggiuntivi.
+    for r, label in ((10, "e_l"), (11, "Crediti extra" if lang != "en" else "Extra credits")):
+        ws.cell(row=r, column=1, value=label)
+        for j, name in enumerate(feeds):
+            override = ctx.get("emission_overrides", {}).get(name, ctx.get("actual_emissions", {}).get(name, {}))
+            value = (override.get("e_l", fdb[name].get("e_l", 0.0)) if r == 10
+                     else override.get("extra", override.get("extra_credits", 0.0)))
+            ws.cell(row=r, column=2+j, value=float(value)).number_format = "0.00"
     # === Caption finale ===
-    last_r = 11
+    last_r = 13
     end_col = 1 + n
     ws.merge_cells(start_row=last_r, start_column=1,
                    end_row=last_r, end_column=end_col)
     c = ws.cell(row=last_r, column=1,
                 value=("Read-only · Layout orizzontale: ogni biomassa = una "
-                       "colonna. e_total = eec - esca + etd + ep. "
+                       "colonna. e_total = eec + e_l + etd + ep - esca - crediti extra. "
                        "Modifica «ep» in «Piano mensile» cella B9 per "
                        "ricalcolare automaticamente la sostenibilita'. "
                        "Tier difendibilità eec: A=default normativo · "
@@ -482,7 +493,7 @@ def _build_piano(ws, ctx, db_sheet_name, snapshot: bool = False, lang='it'):
         ("PARAMETRI IMPIANTO (editabili)", None, None, True),
         ("aux_factor (netto -> lordo)",   aux_factor,    "0.000", False),
         ("Comparator fossile (gCO2/MJ)",  comparator,    "0",     False),
-        ("Soglia saving GHG (%)",         ghg_threshold, "0.0",   False),
+        ("Soglia simulata GHG (%)",         ghg_threshold, "0.0",   False),
         (common_max_label,                common_max_value, common_max_fmt, False),
         ("ep totale (gCO2/MJ)",           ep_total,      "0.00",  False),
         ("PCI biometano (MWh/Sm3)",       nm3_to_mwh,    "0.00000", False),
@@ -536,12 +547,12 @@ def _build_piano(ws, ctx, db_sheet_name, snapshot: bool = False, lang='it'):
             "e_w",
             "Saving %",
             "kW lordi (medio)" if lang=="it" else "Avg. gross kW",
-            _t("Validità", lang),
+            "Sim. check" if lang=="en" else "Controllo sim.",
         ]
     else:
         col_labels = [_t("Mese", lang), _t("Ore", lang)] + feeds + [
             _t("Sm³ lordi", lang), _t("Sm³ netti", lang), _t("MWh netti", lang),
-            "e_w", "Saving %", _t("Sm³/h netti", lang), _t("Validità", lang),
+            "e_w", "Saving %", _t("Sm³/h netti", lang), "Sim. check" if lang=="en" else "Controllo sim.",
         ]
     for col, h in enumerate(col_labels, start=1):
         c = ws.cell(row=header_row, column=col, value=h)
@@ -777,7 +788,9 @@ def _build_piano(ws, ctx, db_sheet_name, snapshot: bool = False, lang='it'):
         if snapshot:
             # df_res ha "Validita" con emoji ✅/❌. Normalizziamo a OK/KO.
             v_str = str(snap_data.get(m, {}).get("Validità") or "")
-            if "✅" in v_str:
+            if "non valutabile" in v_str.lower() or "non-evaluable" in v_str.lower():
+                v_clean = "N/V"
+            elif "✅" in v_str:
                 v_clean = "OK"
             elif "❌" in v_str:
                 v_clean = "KO"
@@ -933,9 +946,9 @@ def _build_piano(ws, ctx, db_sheet_name, snapshot: bool = False, lang='it'):
                    end_row=note_row, end_column=valid_col)
     note = (
         "Generato da Metan.iQ - Decision Intelligence Platform per "
-        "biometano e biogas CHP. Modello GHG conforme RED III All. V/VI. "
+        "biometano e biogas CHP. Simulazione GHG: conformità non valutabile; non certificazione. "
         "Le celle gialle sono editabili: ogni modifica ricalcola "
-        "in tempo reale produzione, sostenibilita' e validita'."
+        "in tempo reale produzione, controlli numerici simulati."
     )
     c = ws.cell(row=note_row, column=1, value=note)
     c.font = Font(italic=True, size=8, color=SLATE_500)
@@ -1039,8 +1052,8 @@ def _build_summary(ws, ctx, piano_sheet_name, lang='it'):
              f"/SUM('{p}'!{cl_mwh}{first_data_row}:"
              f"{cl_mwh}{last_data_row}),0)",
              "0.0\"%\""),
-            ("Soglia RED III (%)",       f"={threshold_ref}", "0.0\"%\""),
-            ("Mesi validi (saving + kW lordi)",
+            ("Soglia simulata (%)",       f"={threshold_ref}", "0.0\"%\""),
+            ("Mesi con controlli simulati (saving + kW lordi)",
              f'=COUNTIF(\'{p}\'!{cl_val}{first_data_row}:'
              f'{cl_val}{last_data_row},"OK")&"/12"',
              None),
@@ -1062,8 +1075,8 @@ def _build_summary(ws, ctx, piano_sheet_name, lang='it'):
              f"/SUM('{p}'!{cl_smnett}{first_data_row}:"
              f"{cl_smnett}{last_data_row}),0)",
              "0.0\"%\""),
-            ("Soglia RED III (%)",       f"={threshold_ref}", "0.0\"%\""),
-            ("Mesi validi (saving + produzione)",
+            ("Soglia simulata (%)",       f"={threshold_ref}", "0.0\"%\""),
+            ("Mesi con controlli simulati (saving + produzione)",
              f'=COUNTIF(\'{p}\'!{cl_val}{first_data_row}:'
              f'{cl_val}{last_data_row},"OK")&"/12"',
              None),
@@ -1328,10 +1341,10 @@ def _build_emission_audit(ws, ctx, lang="it"):
 
     ws.merge_cells("A2:T2")
     c = ws.cell(row=2, column=1, value=(
-        "Formula: e_total = eec + etd + ep - esca - extra_credits. "
+        "Formula: e_total = eec + e_l + etd + ep - esca - extra_credits. "
         "The standard table is never permanently modified by overrides."
         if lang == "en" else
-        "Formula: e_total = eec + etd + ep - esca - crediti_extra. "
+        "Formula: e_total = eec + e_l + etd + ep - esca - crediti_extra. "
         "La tabella standard NON viene mai modificata permanentemente."
     ))
     c.font = Font(italic=True, size=9, color=SLATE_500)

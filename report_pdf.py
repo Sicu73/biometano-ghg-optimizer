@@ -292,7 +292,7 @@ def _build_cover(ctx, styles):
     info_rows = [
         ["Modalità", mode_label],
         ["Periodo analizzato", "12 mesi · pianificazione annuale"],
-        ["Soglia GHG saving",
+        ["Soglia simulata GHG",
          f"{_fmt_it(ctx['ghg_threshold']*100, 0, '%')}  "
          f"(comparator {_fmt_it(ctx['fossil_comparator'], 0)} gCO2/MJ)"],
         ["Generato il", ctx["report_date_full"]],
@@ -354,7 +354,7 @@ def _build_executive_summary(ctx, styles):
                      f"{_fmt_it(ctx['tot_mwh_netti'], 0)} MWh", styles=s)
     kpi3 = _kpi_tile("Avg. GHG saving" if ctx.get("_lang")=="en" else "Saving GHG medio",
                      _fmt_it(ctx["saving_avg"], 1, "%"),
-                     f">= {_fmt_it(ctx['ghg_threshold']*100, 0, '%')} RED III",
+                     f">= {_fmt_it(ctx['ghg_threshold']*100, 0, '%')} (simulazione)",
                      styles=s, accent=saving_accent)
     kpi4 = _kpi_tile("Ricavi",
                      _fmt_it(ctx["tot_revenue"]/1000, 0),
@@ -377,16 +377,16 @@ def _build_executive_summary(ctx, styles):
     saving_pass = ctx["saving_avg"] >= ctx["ghg_threshold"] * 100
     bullets = []
     bullets.append(
-        f"• Validità mensile: <b>{valid_months}/12 mesi</b> "
-        f"({'tutti conformi' if valid_months == 12 else 'verificare i mesi non conformi'}) "
-        f"rispetto alle due condizioni RED III: saving GHG >= "
+        f"• Controlli numerici mensili: <b>{valid_months}/12 mesi</b> "
+        f"({'controlli superati' if valid_months == 12 else 'verificare i controlli non superati'}) "
+        f"rispetto alle condizioni simulate: saving GHG >= "
         f"{_fmt_it(ctx['ghg_threshold']*100, 0, '%')} e produzione <= tetto autorizzativo."
     )
     bullets.append(
         f"• Saving GHG medio annuale <b>{_fmt_it(ctx['saving_avg'], 1, '%')}</b> "
-        f"contro soglia RED III {_fmt_it(ctx['ghg_threshold']*100, 0, '%')} -> "
+        f"contro soglia di simulazione {_fmt_it(ctx['ghg_threshold']*100, 0, '%')} -> "
         f"<font color='{'#10B981' if saving_pass else '#DC2626'}'>"
-        f"<b>{'CONFORME' if saving_pass else 'NON CONFORME'}</b></font>."
+        f"<b>{'SOGLIA RAGGIUNTA' if saving_pass else 'SOGLIA NON RAGGIUNTA'}</b></font>. Conformità non valutabile."
     )
     bullets.append(
         f"• Taglia netta autorizzata: <b>{_fmt_it(ctx['plant_net_smch'], 0)} "
@@ -400,7 +400,7 @@ def _build_executive_summary(ctx, styles):
         f"destinazione <b>{ctx['end_use']}</b>."
     )
 
-    box_rows = [[Paragraph("KEY HIGHLIGHTS", s["kpi_label"])]]
+    box_rows = [[Paragraph("SIMULATION HIGHLIGHTS", s["kpi_label"])]]
     for b in bullets:
         box_rows.append([Paragraph(b, s["body"])])
     hl = Table(box_rows, colWidths=[CONTENT_W])
@@ -428,7 +428,7 @@ def _build_plant_config(ctx, styles):
     rows = [
         [_t("Parametro",_ln), _t("Valore",_ln), _t("Note",_ln)],
     ]
-    regime_label = "Biometano DM 15/9/2022 — tariffa diretta €/MWh"
+    regime_label = ctx.get("scenario_name") or ctx.get("APP_MODE_LABEL") or "Biometano DM 15/9/2022 — tariffa diretta €/MWh"
     rows.extend([
         ["Tipologia", regime_label, ""],
         ["Taglia netta autorizzata",
@@ -447,10 +447,10 @@ def _build_plant_config(ctx, styles):
          "Bilancio energetico impianto"],
         ["Configurazione ep",
          _fmt_it(ctx["ep_total"], 1, " gCO2/MJ", signed=True),
-         "Processing emissions (RED III All. V)"],
+         "Processing emissions (simulazione)"],
         ["Destinazione finale",
          ctx["end_use"],
-         f"Soglia saving "
+         f"Soglia di simulazione "
          f"{_fmt_it(ctx['ghg_threshold']*100, 0, '%')} · "
          f"comparator {_fmt_it(ctx['fossil_comparator'], 0)} gCO2/MJ"],
     ])
@@ -498,7 +498,7 @@ def _build_monthly_table(ctx, styles):
             "Sm³ netti", "MWh netti", "Saving %", "Validità"]
     _ln = ctx.get("_lang","it")
     headers = [_t("Mese",_ln), _t("Ore",_ln), "Feedstocks (t)" if _ln=="en" else "Biomasse (t)", _t("Sm³ netti",_ln),
-               _t("MWh netti",_ln), "Saving %", _t("Validità",_ln)]
+               _t("MWh netti",_ln), "Saving %", "Sim. check" if _ln=="en" else "Controllo sim."]
 
     data = [headers]
     for _, r in df.iterrows():
@@ -509,7 +509,7 @@ def _build_monthly_table(ctx, styles):
             _fmt_it(r["Sm³ netti"], 0),
             _fmt_it(r[cols[4]], 1),
             _fmt_it(r["Saving %"], 1, "%"),
-            "OK" if str(r["Validità"]).startswith("✅") else "KO",
+            "OK sim." if str(r["Validità"]).startswith("✅") else ("N/V" if "non valutabile" in str(r["Validità"]).lower() or "non-evaluable" in str(r["Validità"]).lower() else "KO sim."),
         ]
         data.append(row)
 
@@ -699,11 +699,9 @@ def _build_methodology(ctx, styles):
          "DOUBLE COUNTING dei CIC nel sistema DM 2018. Soglia saving "
          "trasporti: 50% pre-2021, 65% post."),
         ("RED III · Direttiva (UE) 2023/2413",
-         "Aggiornamento RED II. Annex V (biocarburanti/biometano) e "
-         "Annex VI (biomassa per elettricità/calore). Soglie saving GHG: "
-         "80% biometano impianti in esercizio dal 1/1/2026, 65% biocarburanti trasporti, "
-         "80% elettricità CHP. Comparator fossile: 80 gCO2/MJ "
-         "(rete/calore), 94 (trasporti), 183 (elettricità EU mix)."),
+         "Aggiornamento RED II. Riferimenti metodologici agli Allegati V e VI "
+         "secondo il percorso di utilizzo; soglie e comparator usati nel calcolo "
+         "sono parametri di simulazione, non verifica del requisito legale."),
         ("D.Lgs. 199/2021 + D.Lgs. 9 gennaio 2026, n. 5 (GU n. 15 del 20/01/2026, vigore 04/02/2026)",
          "Recepimento RED II e RED III. Disposizioni nazionali sui "
          "criteri di sostenibilità per biomasse, biogas e biometano. "
@@ -720,11 +718,8 @@ def _build_methodology(ctx, styles):
          "impianti che non rientrano nel sistema CIC. Premi per "
          "tecnologia upgrading e per matrice."),
         ("GSE Linee Guida 2024 — Biometano",
-         "Riconoscimento crediti gestione liquami (manure credit "
-         "-45 gCO2/MJ in eec). Stoccaggio digestato chiuso con "
-         "recupero gas = 0 gCO2/MJ. Valutazione status «avanzato» "
-         "su base massa di matrici Annex IX (>=70% interpretazione "
-         "operativa GSE; 100% per evitare contestazioni)."),
+         "Ipotesi di gestione liquami, stoccaggio e off-gas: da verificare "
+         "con evidenze specifiche. Nessuna attestazione automatica dello status avanzato."),
         ("UNI/TS 11567:2024",
          "Resa specifica biogas/biometano per categoria di matrice. "
          "Database alimentato anche da JEC WTT v5 e parametri "
@@ -739,7 +734,7 @@ def _build_methodology(ctx, styles):
          "€/MWh_el + premio matrice (+30 €/MWh se >=80% sottoprodotti / "
          "effluenti) + premio CAR (+10 €/MWh se PES>10%). "
          "Cap colture dedicate <=20% in massa. Periodo incentivo "
-         "20 anni. Saving GHG >= 80% (RED III, comparator 183 gCO2/MJ)."),
+         "20 anni (ipotesi di scenario; requisiti e accesso da verificare)."),
     ]
     rows = []
     for title, body in items:
@@ -956,7 +951,7 @@ def _build_emission_audit(ctx, styles):
             f"replace the internal standard table values in all calculations "
             f"(saving GHG, e_total, monthly validity, revenue). The standard "
             f"table is never permanently modified. Formula: "
-            f"<b>e_total = eec + etd + ep - esca - extra_credits</b>. Credits "
+            f"<b>e_total = eec + e_l + etd + ep - esca - extra_credits</b>. Credits "
             f"are subtracted only once (esca and extra_credits are distinct "
             f"slots, no double-counting)."
             if is_en else
@@ -966,7 +961,7 @@ def _build_emission_audit(ctx, styles):
             f"sostituiscono i valori standard tabellari nei calcoli emissivi "
             f"previsionali (saving GHG, e_total, validita' mensile, ricavi). "
             f"La tabella standard NON viene mai modificata in modo permanente. "
-            f"Formula: <b>e_total = eec + etd + ep - esca - crediti_extra</b>. "
+            f"Formula: <b>e_total = eec + e_l + etd + ep - esca - crediti_extra</b>. "
             f"I crediti vengono sottratti UNA SOLA VOLTA (esca e crediti_extra "
             f"sono voci distinte, nessuna doppia sottrazione)."
         )
@@ -975,13 +970,13 @@ def _build_emission_audit(ctx, styles):
             f"All {len(audit_rows)} active feedstocks use the internal standard "
             f"emission factors (UNI/TS 11567:2024 / JEC WTT v5 / Annex IX RED III "
             f"/ GSE LG 2024). No technical report override is currently active. "
-            f"Formula: <b>e_total = eec + etd + ep - esca</b>."
+            f"Formula: <b>e_total = eec + e_l + etd + ep - esca</b>."
             if is_en else
             f"Tutte le {len(audit_rows)} biomasse attive utilizzano i fattori "
             f"emissivi standard interni (UNI/TS 11567:2024 / JEC WTT v5 / "
             f"All. IX RED III / GSE LG 2024). Nessun override da relazione "
             f"tecnica e' attualmente attivo. Formula: "
-            f"<b>e_total = eec + etd + ep - esca</b>."
+            f"<b>e_total = eec + e_l + etd + ep - esca</b>."
         )
     flow.append(Paragraph(meth, s["body"]))
     flow.append(Spacer(1, 4 * mm))
@@ -1191,7 +1186,7 @@ def build_metaniq_pdf(ctx: dict) -> BytesIO:
     # Methodology
     flow.extend(_build_methodology(ctx, s))
     flow.append(PageBreak())
-    # Tracciabilità Lotto di Sostenibilità (UNI/TS 11567:2024)
+    # Tracciabilità lotto simulato (non certificazione)
     flow.extend(_build_ls_traceability(ctx, s))
 
     doc.build(flow)
@@ -1217,8 +1212,8 @@ def _build_ls_traceability(ctx: dict, s) -> list:
     except Exception:
         ls_id = f"LS-{_year}-{_month:02d}-PENDING"
 
-    title = "Sustainability Lot Traceability (UNI/TS 11567:2024)" if is_en else \
-            "Tracciabilità Lotto di Sostenibilità (UNI/TS 11567:2024)"
+    title = "Simulated lot traceability (not certification)" if is_en else \
+            "Tracciabilità lotto simulato (non certificazione)"
     flow.append(Paragraph(title, s["h2"]))
     flow.append(Spacer(1, 3 * mm))
 
@@ -1242,10 +1237,10 @@ def _build_ls_traceability(ctx: dict, s) -> list:
         ["Comparator fossile applicato" if not is_en else "Fossil comparator",
          f"{_fmt_it(ctx.get('fossil_comparator', 80.0), 0, ' gCO2eq/MJ')} "
          f"({ctx.get('end_use', '—')})"],
-        ["Soglia saving applicata" if not is_en else "Saving threshold",
+        ["Soglia saving simulata" if not is_en else "Simulated saving threshold",
          f"{_fmt_it(ctx.get('saving_threshold_pct', 80.0), 1, '%')}"],
         ["Base sostenibilità" if not is_en else "Sustainability basis",
-         ctx.get("sustainability_basis", "LORDO (RED III All.V Parte C)")],
+         ctx.get("sustainability_basis", "LORDO (ipotesi di simulazione)")],
         ["Norma riferimento" if not is_en else "Reference standard",
          "UNI/TS 11567:2024 · RED III · D.Lgs. 9 gennaio 2026, n. 5"],
     ]
@@ -1357,7 +1352,7 @@ def _build_ls_traceability(ctx: dict, s) -> list:
             ("RICONCILIAZIONE (atteso vs REMI)" if not is_en
              else "RECONCILIATION (expected vs REMI)"),
             f"{_fmt_it(_bm_dev, 1)}%",
-            ("OK (<= 15%)" if _bm_ok else "KO (> 15%)"),
+            ("entro soglia tecnica (<= 15%)" if _bm_ok else "oltre soglia tecnica (> 15%)"),
             "", "",
         ])
     # Warning food/feed crops senza dichiarazione no-LUC
@@ -1453,19 +1448,11 @@ def _build_ls_traceability(ctx: dict, s) -> list:
 
     # Disclaimer + blocco firma
     flow.append(Paragraph(
-        "Il sottoscritto, in qualità di Responsabile della Sostenibilità, "
-        "dichiara che i dati riportati nel presente Lotto sono veritieri, "
-        "conformi al sistema di bilancio di massa adottato e tracciabili "
-        "ai documenti di trasporto (DDT) e ai contratti di filiera "
-        "in archivio aziendale, ai sensi di UNI/TS 11567:2024 e "
-        "D.Lgs. 199/2021 (come integrato dal D.Lgs. 9 gennaio 2026, n. 5)."
+        "Documento di simulazione. La conformità non è valutabile senza evidenze "
+        "e verifiche indipendenti; la firma non attesta sostenibilità o accesso agli incentivi."
         if not is_en else
-        "The undersigned, as Sustainability Officer, declares that the data "
-        "reported in this Lot are truthful, compliant with the mass balance "
-        "system in use, and traceable to delivery notes (DDT) and supply "
-        "contracts archived on site, in accordance with UNI/TS 11567:2024 and "
-        "Italian Legislative Decree 199/2021 (as updated by Legislative Decree "
-        "no. 5 of January 9, 2026).",
+        "Simulation only. Compliance cannot be assessed without evidence and independent "
+        "verification; signing does not certify sustainability or incentive eligibility.",
         s["body"],
     ))
     flow.append(Spacer(1, 14 * mm))

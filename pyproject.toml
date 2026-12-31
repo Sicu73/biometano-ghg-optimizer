@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "metaniq"
-version = "0.4.1"
+version = "0.6.0"
 description = "Metan.iQ — Decision Intelligence Platform per biometano DM 2022 / RED III. Pianificazione mensile, ottimizzazione GHG, business plan e reporting."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -33,6 +33,9 @@ dependencies = [
     "reportlab>=4.0.0,<5.0.0",
     "openpyxl>=3.1.0,<4.0.0",
     "python-pptx>=0.6.21,<2.0.0",
+    "bcrypt>=4.1.0,<5.0.0",
+    "pyjwt>=2.8.0,<3.0.0",
+    "stripe>=10.0.0,<14.0.0",
 ]
 
 [project.optional-dependencies]
@@ -57,7 +60,7 @@ Repository = "https://github.com/Sicu73/biometano-ghg-optimizer"
 # package e restano esclusi.
 [tool.setuptools]
 packages = ["core", "output", "export"]
-py-modules = ["app_mensile"]
+py-modules = ["app_mensile", "bmt_override", "emission_factors_override", "excel_export", "report_pdf", "theme_charts", "theme_editorial", "i18n_runtime", "metaniq_i18n", "dossier_conformita"]
 
 [tool.pytest.ini_options]
 minversion = "7.0"

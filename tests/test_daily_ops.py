@@ -24,6 +24,14 @@ from core.persistence import (
 from core.sustainability import evaluate_monthly_sustainability
 from core.validators import validate_daily_entry
 
+@pytest.fixture(autouse=True)
+def _synthetic_db_mode(monkeypatch):
+    import core.auth as auth
+    from types import SimpleNamespace
+    monkeypatch.setattr(auth, "is_demo_mode", lambda: False)
+    monkeypatch.setattr(auth, "current_user", lambda: SimpleNamespace(tenant_id="test-daily", is_active=True))
+
+
 
 # ---------------------------------------------------------------------------
 # Calendar
@@ -192,21 +200,21 @@ def test_persistence_save_load_roundtrip(tmp_path):
                    feedstocks={"FeedA": 12.0}),
     ]
     n = save_month(2025, 5, entries, plant_id="P1",
-                   regime="RED III", threshold=0.80, path=db)
+                   regime="RED III", threshold=0.80, path=db, tenant_id="test-daily")
     assert n == 3  # 3 record (FeedA+FeedB+FeedA)
-    loaded = load_month(2025, 5, plant_id="P1", path=db)
+    loaded = load_month(2025, 5, plant_id="P1", path=db, tenant_id="test-daily")
     assert len(loaded) == 2
     by_date = {e.date: e for e in loaded}
     assert by_date[date(2025, 5, 1)].feedstocks == {"FeedA": 10.0, "FeedB": 5.0}
     assert by_date[date(2025, 5, 1)].notes == "ok"
     assert by_date[date(2025, 5, 2)].feedstocks == {"FeedA": 12.0}
 
-    months = list_saved_months("P1", path=db)
+    months = list_saved_months("P1", path=db, tenant_id="test-daily")
     assert (2025, 5) in months
 
-    deleted = delete_month(2025, 5, plant_id="P1", path=db)
+    deleted = delete_month(2025, 5, plant_id="P1", path=db, tenant_id="test-daily")
     assert deleted == 3
-    assert load_month(2025, 5, plant_id="P1", path=db) == []
+    assert load_month(2025, 5, plant_id="P1", path=db, tenant_id="test-daily") == []
 
 
 def test_persistence_empty_days(tmp_path):
@@ -217,9 +225,9 @@ def test_persistence_empty_days(tmp_path):
         DailyEntry(date=date(2025, 6, 2),
                    feedstocks={"FeedA": 0.0, "FeedB": None}),
     ]
-    n = save_month(2025, 6, entries, plant_id="P1", path=db)
+    n = save_month(2025, 6, entries, plant_id="P1", path=db, tenant_id="test-daily")
     assert n == 0
-    loaded = load_month(2025, 6, plant_id="P1", path=db)
+    loaded = load_month(2025, 6, plant_id="P1", path=db, tenant_id="test-daily")
     assert loaded == []
 
 
@@ -233,8 +241,8 @@ def test_persistence_remi_only_roundtrip(tmp_path):
         DailyEntry(date=date(2025, 9, 1), feedstocks={"FeedA": 10.0}),
         DailyEntry(date=date(2025, 9, 2), feedstocks={}, remi_vb=1234.0, remi_e=9800.0),
     ]
-    save_month(2025, 9, entries, plant_id="P1", path=db)
-    loaded = load_month(2025, 9, plant_id="P1", path=db)
+    save_month(2025, 9, entries, plant_id="P1", path=db, tenant_id="test-daily")
+    loaded = load_month(2025, 9, plant_id="P1", path=db, tenant_id="test-daily")
     by_date = {e.date: e for e in loaded}
     assert date(2025, 9, 2) in by_date, "il giorno REMI-only non deve sparire"
     assert by_date[date(2025, 9, 2)].remi_vb == 1234.0
@@ -250,8 +258,8 @@ def test_persistence_hours_roundtrip(tmp_path):
         DailyEntry(date=date(2025, 7, 2), feedstocks={"FeedA": 12.0}, hours_per_day=24.0),
         DailyEntry(date=date(2025, 7, 3), feedstocks={"FeedA": 8.0},  hours_per_day=8.0),
     ]
-    save_month(2025, 7, entries, plant_id="P1", path=db)
-    loaded = load_month(2025, 7, plant_id="P1", path=db)
+    save_month(2025, 7, entries, plant_id="P1", path=db, tenant_id="test-daily")
+    loaded = load_month(2025, 7, plant_id="P1", path=db, tenant_id="test-daily")
     by_date = {e.date: e for e in loaded}
     assert by_date[date(2025, 7, 1)].hours_per_day == 16.5
     assert by_date[date(2025, 7, 2)].hours_per_day == 24.0
@@ -264,24 +272,17 @@ def test_persistence_hours_default_when_missing(tmp_path):
     init_db(db)
     # Salva senza specificare hours_per_day (usa default 24.0)
     entries = [DailyEntry(date=date(2025, 8, 1), feedstocks={"FeedA": 5.0})]
-    save_month(2025, 8, entries, plant_id="P1", path=db)
-    loaded = load_month(2025, 8, plant_id="P1", path=db)
+    save_month(2025, 8, entries, plant_id="P1", path=db, tenant_id="test-daily")
+    loaded = load_month(2025, 8, plant_id="P1", path=db, tenant_id="test-daily")
     assert loaded[0].hours_per_day == 24.0
 
 
-def test_persistence_hours_clamped(tmp_path):
-    """Le ore fuori range [0, 24] sono aggiustate al salvataggio."""
-    db = str(tmp_path / "hours_clamp.db")
-    init_db(db)
-    entries = [
-        DailyEntry(date=date(2025, 9, 1), feedstocks={"FeedA": 5.0}, hours_per_day=999.0),
-        DailyEntry(date=date(2025, 9, 2), feedstocks={"FeedA": 5.0}, hours_per_day=-1.0),
-    ]
-    save_month(2025, 9, entries, plant_id="P1", path=db)
-    loaded = load_month(2025, 9, plant_id="P1", path=db)
-    by_date = {e.date: e for e in loaded}
-    assert by_date[date(2025, 9, 1)].hours_per_day == 24.0
-    assert by_date[date(2025, 9, 2)].hours_per_day == 0.0
+def test_persistence_invalid_hours_rejected(tmp_path):
+    db = str(tmp_path / "hours_invalid.db")
+    for h in (999.0, -1.0, float("nan"), float("inf")):
+        entries = [DailyEntry(date=date(2025, 9, 1), feedstocks={"FeedA": 5.0}, hours_per_day=h)]
+        with pytest.raises(ValueError):
+            save_month(2025, 9, entries, plant_id="P1", path=db, tenant_id="test-daily")
 
 
 # ---------------------------------------------------------------------------
@@ -332,7 +333,7 @@ def test_compute_daily_empty():
     e = DailyEntry(date=date(2025, 1, 1), feedstocks={})
     c = compute_daily(e)
     assert c.biomass_total_t == 0.0
-    assert c.cap_ok is True
+    assert c.cap_ok is None
 
 
 def test_compute_daily_remi_only_no_biomass():

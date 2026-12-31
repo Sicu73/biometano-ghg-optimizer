@@ -1,5 +1,13 @@
 # CHANGELOG — Metan.iQ
 
+## [0.6.0] - 2026-12-31
+
+- Correzioni DM 2022 e indicazioni post-PNRR: simulazione, non certificazione.
+- Dati giornalieri e REMI, business plan e report rivisti; contributi storici solo se dichiarati.
+- Demo pubblica esplicita, sessioni isolate in memoria, no raccolta persistente demo.
+- Correzioni Streamlit e compatibilità mobile recuperate dalla versione precedente.
+- Aggiornamento collaudato su una copia isolata; verificare la configurazione prima del rilascio.
+
 ## [unreleased] — audit/gross-net-sustainability
 
 ### Audit base LORDO vs NETTO per controllo sostenibilità GHG

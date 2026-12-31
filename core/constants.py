@@ -81,10 +81,42 @@ COMPARATOR_GRID_HEAT_GCO2_MJ = 80.0      # RED III Annex VI Part B
 COMPARATOR_TRANSPORT_GCO2_MJ = 94.0      # RED III Annex V Part C
 COMPARATOR_CHP_EU_MIX_GCO2_MJ = 183.0    # RED III Annex VI
 
-SAVING_THRESHOLD_GRID_HEAT = 0.80        # impianti in esercizio dal 1/1/2026 — art. 29(10)(d) Dir. 2018/2001 consolidata
-SAVING_THRESHOLD_GRID_HEAT_EXISTING = 0.70  # elettricità/calore esistenti <10 MW, primi 15 anni (regime transitorio)
+SAVING_THRESHOLD_GRID_HEAT = 0.80        # DM 2022 altri usi: GSE Regole v2 p.36; D.Lgs.5/2026 art.42 c.12 d-sexies
+SAVING_THRESHOLD_GRID_HEAT_EXISTING = SAVING_THRESHOLD_GRID_HEAT  # alias legacy DM 2022: 80%, non 70%
 SAVING_THRESHOLD_TRANSPORT = 0.65
 SAVING_THRESHOLD_CHP = 0.80
+
+# DM 2022: identificatori UI e migrazione delle vecchie etichette.
+DM2022_GRID_LABEL = "Elettricità/calore/immissione rete (altri usi DM 2022)"
+DM2022_CNG_LABEL = "Trasporti (BioCNG compresso)"
+DM2022_LNG_LABEL = "Trasporti (BioGNL — percorso non modellato)"
+DM2022_UNSPECIFIED_LABEL = "Trasporti (destinazione da precisare)"
+DM2022_LEGACY_TRANSPORT = "Trasporti (BioGNL/BioCNG)"
+DM2022_THRESHOLDS = {
+    DM2022_GRID_LABEL: SAVING_THRESHOLD_GRID_HEAT,
+    DM2022_CNG_LABEL: SAVING_THRESHOLD_TRANSPORT,
+    DM2022_LNG_LABEL: SAVING_THRESHOLD_TRANSPORT,
+    DM2022_UNSPECIFIED_LABEL: SAVING_THRESHOLD_TRANSPORT,
+}
+DM2022_COMPARATORS = {
+    DM2022_GRID_LABEL: COMPARATOR_GRID_HEAT_GCO2_MJ,
+    DM2022_CNG_LABEL: COMPARATOR_TRANSPORT_GCO2_MJ,
+    DM2022_LNG_LABEL: COMPARATOR_TRANSPORT_GCO2_MJ,
+    DM2022_UNSPECIFIED_LABEL: COMPARATOR_TRANSPORT_GCO2_MJ,
+}
+
+def normalize_dm2022_end_use(value):
+    """Migra le etichette storiche senza ridurre la soglia o presumere BioCNG."""
+    if value in DM2022_THRESHOLDS:
+        return value
+    if isinstance(value, str) and ("Trasporti" in value or "BioGNL" in value or "BioCNG" in value):
+        return DM2022_UNSPECIFIED_LABEL
+    return DM2022_GRID_LABEL
+
+def bounded_processing_emissions(digestate, upgrading, offgas, heat, electricity):
+    """Scenario conservativo: il credito off-gas non cancella emissioni estranee."""
+    return max(0.0, digestate) + max(0.0, upgrading + min(0.0, offgas)) + max(0.0, heat) + max(0.0, electricity) + max(0.0, offgas)
+
 
 
 # ---------------------------------------------------------------------------

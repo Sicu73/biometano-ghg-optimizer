@@ -43,7 +43,10 @@ def test_saving_in_deficit_stays_infeasible():
     assert e_w > target
 
 
-def test_interior_solution_unchanged():
+def test_interior_solution_unchanged(monkeypatch):
+    # Fixture matematica: scenario con credito effluenti esplicitamente attivo.
+    # Non modifica il default prudenziale e non è una prova di conformità.
+    monkeypatch.setattr(A, "_manure_credit_allowed", lambda: True)
     fixed = {"Trinciato di mais": 1500.0, "Trinciato di sorgo da foraggio": 400.0}
     target = 80.0 * (1 - 0.80)
     sol, ok, msg = A.solve_2_unknowns_dual(fixed, UNKNOWN, HOURS, AUX, PLANT, EP, target)

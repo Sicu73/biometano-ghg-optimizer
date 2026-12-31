@@ -39,8 +39,10 @@ def _find_call(calls: list[dict], needle: str) -> dict | None:
 
 
 @pytest.fixture(autouse=True)
-def clean_session(monkeypatch):
+def clean_session(monkeypatch, tmp_path):
     """Sessione finta: i test non girano dentro il runtime Streamlit."""
+    from core import leads
+    monkeypatch.setattr(leads, "_DEFAULT_DB_PATH", str(tmp_path / "leads.db"))
     store: dict = {}
     monkeypatch.setattr(gate, "_session", lambda: store)
     monkeypatch.setattr(gate, "_secrets", lambda section: {})
@@ -111,7 +113,7 @@ def test_deliver_uses_webhook_when_configured(monkeypatch, clean_session):
 
     monkeypatch.setattr(
         gate, "_secrets",
-        lambda section: {"webhook_url": "https://hook.example/x"} if section == "leads" else {},
+        lambda section: {"allow_external_delivery": True, "webhook_url": "https://hook.example/x"} if section == "leads" else {},
     )
 
     calls = _capture_posts(monkeypatch)
@@ -133,6 +135,7 @@ def test_discord_webhook_uses_embed_format(monkeypatch, clean_session):
     monkeypatch.setattr(
         gate, "_secrets",
         lambda section: {
+            "allow_external_delivery": True,
             "webhook_url": "https://discord.com/api/webhooks/123/abc"
         } if section == "leads" else {},
     )
@@ -161,7 +164,7 @@ def test_generic_webhook_keeps_plain_json(monkeypatch, clean_session):
     sent = {}
     monkeypatch.setattr(
         gate, "_secrets",
-        lambda section: {"webhook_url": "https://hooks.zapier.com/x"} if section == "leads" else {},
+        lambda section: {"allow_external_delivery": True, "webhook_url": "https://hooks.zapier.com/x"} if section == "leads" else {},
     )
 
     calls = _capture_posts(monkeypatch)
@@ -190,9 +193,10 @@ def test_email_channel_is_off_under_pytest(monkeypatch, clean_session):
     assert res["email"] is False
 
 
-def test_email_channel_needs_no_configuration(monkeypatch, clean_session):
-    """Il canale email deve partire senza secrets, verso CONTACT_EMAIL."""
-    monkeypatch.setenv("METANIQ_LEADS_EMAIL_REMOTE", "1")   # bypassa il guard
+def test_email_channel_requires_explicit_configuration(monkeypatch, clean_session):
+    """Il canale email parte soltanto con configurazione esplicita."""
+    monkeypatch.setenv("METANIQ_LEADS_EMAIL_REMOTE", "1")   # only mocked requests
+    monkeypatch.setattr(gate, "_secrets", lambda section: {"allow_external_delivery": True, "allow_email_delivery": True, "email": "owner@example.com"} if section == "leads" else {})
     sent = {}
 
     class _R:
@@ -212,8 +216,7 @@ def test_email_channel_needs_no_configuration(monkeypatch, clean_session):
     assert res["email"] is True
     assert res["persisted"] is True
 
-    from core.leads import CONTACT_EMAIL
-    assert CONTACT_EMAIL in sent["url"], sent["url"]
+    assert "owner@example.com" in sent["url"], sent["url"]
     # senza Referer il servizio rifiuta scambiando la chiamata per file locale
     assert sent["headers"].get("Referer"), "Referer mancante"
     assert sent["json"]["Email"] == "c@example.com"
@@ -223,6 +226,7 @@ def test_email_channel_needs_no_configuration(monkeypatch, clean_session):
 def test_email_pending_activation_is_not_a_success(monkeypatch, clean_session):
     """Finche' il link di attivazione non e' cliccato, non e' recapitato."""
     monkeypatch.setenv("METANIQ_LEADS_EMAIL_REMOTE", "1")
+    monkeypatch.setattr(gate, "_secrets", lambda section: {"allow_external_delivery": True, "allow_email_delivery": True, "email": "owner@example.com"} if section == "leads" else {})
 
     class _R:
         status_code = 200
@@ -275,7 +279,7 @@ def test_deliver_reports_volatile_when_no_remote(monkeypatch, clean_session, tmp
 def test_deliver_never_raises_if_all_channels_fail(monkeypatch, clean_session):
     monkeypatch.setattr(
         gate, "_secrets",
-        lambda section: {"webhook_url": "https://hook.example/x"} if section == "leads" else {},
+        lambda section: {"allow_external_delivery": True, "webhook_url": "https://hook.example/x"} if section == "leads" else {},
     )
 
     import requests
@@ -299,3 +303,20 @@ def test_unlock_records_the_requested_document(monkeypatch, clean_session):
     gate.unlock("Carlo", "c@example.com", document="Dossier OdC")
     assert seen["doc"] == "Dossier OdC"
     assert seen["ident"].email == "c@example.com"
+
+
+def test_remote_disabled_without_explicit_opt_in(monkeypatch, clean_session):
+    monkeypatch.setenv("METANIQ_LEADS_EMAIL_REMOTE", "1")
+    calls = _capture_posts(monkeypatch)
+    monkeypatch.setattr(gate, "_secrets", lambda section: {"webhook_url":"https://hook.example/", "supabase_url":"https://db.example/", "service_key":"synthetic", "email":"owner@example.com"} if section == "leads" else {})
+    result=gate.deliver(Identity("Example", "example@example.com"), "report")
+    assert calls == []
+    assert not result["persisted"]
+
+
+def test_session_error_fails_closed(monkeypatch, clean_session):
+    def fail():
+        raise RuntimeError("synthetic")
+    monkeypatch.setattr(gate, "_session", fail)
+    assert not gate.is_unlocked()
+    assert gate.unlock("Example", "example@example.com")[0] is False

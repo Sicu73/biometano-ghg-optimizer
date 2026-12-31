@@ -412,6 +412,7 @@ def resolve_emission_factors(
     esca_std = float(standard_factors.get("esca", 0.0))
     etd_std = float(standard_factors.get("etd", 0.0))
     ep_std = float(ep_default)
+    e_l_std = float(standard_factors.get("e_l", 0.0))
 
     if override is not None and override.get("active"):
         report = override.get("report")
@@ -430,16 +431,17 @@ def resolve_emission_factors(
                 "esca_used":            esca_u,
                 "etd_used":             etd_u,
                 "ep_used":              ep_u,
+                "e_l_used":             e_l_std,
                 "extra_credits_used":   extra_u,
                 "e_total":              calculate_emission_total(
                                             eec_u, esca_u, etd_u,
-                                            ep_u, extra_u),
+                                            ep_u, extra_u, e_l=e_l_std),
                 "source":               SOURCE_REAL,
                 "unit":                 report.unit or EMISSION_UNIT,
                 "report":               report,
                 "standard_factors": {
                     "eec": eec_std, "esca": esca_std,
-                    "etd": etd_std, "ep": ep_std,
+                    "etd": etd_std, "ep": ep_std, "e_l": e_l_std,
                 },
                 "override_active":      True,
             }
@@ -451,16 +453,17 @@ def resolve_emission_factors(
         "esca_used":            esca_std,
         "etd_used":             etd_std,
         "ep_used":              ep_std,
+        "e_l_used":             e_l_std,
         "extra_credits_used":   0.0,
         "e_total":              calculate_emission_total(
                                     eec_std, esca_std, etd_std,
-                                    ep_std, 0.0),
+                                    ep_std, 0.0, e_l=e_l_std),
         "source":               SOURCE_STD,
         "unit":                 EMISSION_UNIT,
         "report":               None,
         "standard_factors": {
             "eec": eec_std, "esca": esca_std,
-            "etd": etd_std, "ep": ep_std,
+            "etd": etd_std, "ep": ep_std, "e_l": e_l_std,
         },
         "override_active":      False,
     }
@@ -529,6 +532,8 @@ def build_emission_factor_audit_row(resolved: dict) -> dict:
         "ep usato":             float(resolved.get("ep_used", 0.0)),
         "ep scost. %":          _dev_pct(resolved.get("ep_used"),
                                           std.get("ep")),
+        "e_l standard":         float(std.get("e_l", 0.0)),
+        "e_l usato":            float(resolved.get("e_l_used", 0.0)),
         "Crediti extra":        float(resolved.get("extra_credits_used", 0.0)),
         "e_total":              float(resolved.get("e_total", 0.0)),
         "Relazione tecnica":    _s(report.report_filename if report else None),

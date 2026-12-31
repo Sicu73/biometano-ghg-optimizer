@@ -78,7 +78,10 @@ def test_below_margin_but_above_threshold_is_valid():
     assert e81 < e_w <= e80 + 1e-9
 
 
-def test_margin_reachable_is_not_flagged():
+def test_margin_reachable_is_not_flagged(monkeypatch):
+    # Fixture matematica: scenario con credito effluenti esplicitamente attivo.
+    # Non modifica il default prudenziale e non è una prova di conformità.
+    monkeypatch.setattr(A, "_manure_credit_allowed", lambda: True)
     fx = {"Trinciato di mais": 1200.0, "Trinciato di sorgo da foraggio": 300.0}
     unk = ["Pollina ovaiole (aerobico)", "Liquame suino"]
     sol, ok, msg, below = A._solve_month_dual(

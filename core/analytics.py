@@ -317,6 +317,9 @@ def get_backend():
     quello che non richiede alcuna configurazione ma persiste comunque tra i
     riavvii del Cloud, e per ultimo il file locale (che sul Cloud si perde).
     """
+    from core.auth import is_demo_mode
+    if is_demo_mode() is True:
+        return None
     cfg = _secrets_section("analytics")
     url = str(cfg.get("supabase_url", "") or os.environ.get("METANIQ_ANALYTICS_URL", "")).strip()
     key = str(cfg.get("service_key", "") or os.environ.get("METANIQ_ANALYTICS_KEY", "")).strip()
@@ -364,6 +367,9 @@ def record_visit(lang: str = "it", backend=None, session_id: str | None = None) 
     session_state un singolo utente conterebbe decine di visite. La chiave
     di sessione e' un uuid4 casuale, non derivato da IP o browser.
     """
+    from core.auth import is_demo_mode
+    if is_demo_mode() is True:
+        return False
     if session_id is None:
         try:
             import streamlit as st
@@ -387,6 +393,9 @@ def record_visit(lang: str = "it", backend=None, session_id: str | None = None) 
 
 def get_stats(backend=None) -> VisitStats:
     """Aggregati per la UI. Non solleva mai: in caso di errore -> backend 'none'."""
+    from core.auth import is_demo_mode
+    if is_demo_mode() is True:
+        return VisitStats()
     store = backend if backend is not None else get_backend()
     if store is None:
         return VisitStats()

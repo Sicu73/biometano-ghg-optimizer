@@ -121,6 +121,8 @@ def _build_ghg_rows(raw: list[dict]) -> list[dict]:
             "etd (gCO2/MJ)":     r.get("etd", 0.0),
             "esca (gCO2/MJ)":    r.get("esca", 0.0),
             "ep (gCO2/MJ)":      r.get("ep", 0.0),
+            "e_l (gCO2/MJ)":     r.get("e_l", 0.0),
+            "Crediti extra (gCO2/MJ)": r.get("extra_credits", 0.0),
             "e_total (gCO2/MJ)": r.get("e_total", 0.0),
             "Fonte":             r.get("fonte", ""),
             "Override EF":       "Si" if r.get("override_attivo") else "No",
@@ -185,6 +187,7 @@ def _empty_csv(output_model: dict, sheet: str) -> bytes:
         f"# Generato: {meta.get('generated_at', '')}",
         f"# Scenario: {meta.get('scenario_name', '')}",
         f"# Sheet: {sheet}",
+        "# Conformità: non_valutabile (simulazione; non certificazione)",
         "# (nessun dato disponibile)",
     ]
     if sheet == "monthly":
@@ -211,8 +214,9 @@ def _append_metadata(buf: io.StringIO, output_model: dict, sheet: str) -> None:
     buf.write(f"# Generato: {meta.get('generated_at', '')}\r\n")
     buf.write(f"# Scenario: {meta.get('scenario_name', '')}\r\n")
     buf.write(f"# Lingua: {meta.get('language', 'it')}\r\n")
+    buf.write("# Conformità: non_valutabile (simulazione; non certificazione)\r\n")
     if sheet == "monthly":
-        buf.write(f"# Mesi validi: {calc.get('valid_months', 0)}/12\r\n")
+        buf.write(f"# Mesi con controlli numerici simulati superati: {calc.get('valid_months', 0)}/12\r\n")
         buf.write(f"# Saving medio (%): {_fmt_csv(calc.get('saving_avg', 0.0))}\r\n")
         buf.write(f"# Totale ricavi (EUR): {_fmt_csv(calc.get('total_revenue', 0.0))}\r\n")
         # Doppia vista LORDO/NETTO + base sostenibilita' esplicita
@@ -224,6 +228,17 @@ def _append_metadata(buf: io.StringIO, output_model: dict, sheet: str) -> None:
         _basis_note = str(calc.get("sustainability_basis_note", "")).replace("\r", " ").replace("\n", " ")
         if _basis_note:
             buf.write(f"# Nota base: {_basis_note}\r\n")
+    if sheet == "business_plan":
+        bp = output_model.get("business_plan_summary", {})
+        if bp.get("discount_rate_pct") is not None:
+            buf.write(f"# WACC (%): {_fmt_csv(bp['discount_rate_pct'])}\r\n")
+        historical = bp.get("historical_pnrr_awarded") is True
+        reference = str(bp.get("historical_pnrr_reference") or "").replace("\r", " ").replace("\n", " ")
+        buf.write(f"# PNRR storico assegnato (dichiarato): {'Si' if historical else 'No'}\r\n")
+        buf.write(f"# Contributo PNRR storico (EUR): {_fmt_csv(bp.get('pnrr_grant', 0.0))}\r\n")
+        if historical and reference:
+            buf.write(f"# Riferimento assegnazione dichiarato: {reference}\r\n")
+        buf.write("# Nuovi progetti: nessun PNRR. Sostegno futuro non assunto nel modello.\r\n")
     warnings = output_model.get("warnings", [])
     errors = output_model.get("errors", [])
     for w in warnings:

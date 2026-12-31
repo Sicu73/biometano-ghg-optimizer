@@ -44,6 +44,8 @@ Per attivare:
 from __future__ import annotations
 
 from typing import Literal
+from contextlib import closing
+from datetime import datetime, timezone
 
 Plan = Literal["free", "pro", "enterprise"]
 BillingCycle = Literal["monthly", "yearly"]
@@ -112,17 +114,29 @@ def _price_id(plan: Plan, cycle: BillingCycle) -> str:
 # ============================================================================
 def feature_enabled(user, feature: str) -> bool:
     """True se il piano dell'utente include la feature."""
-    if user is None:
+    if user is None or not getattr(user, "is_active", False):
         return False
-    plan: Plan = getattr(user, "plan", "free")
-    # In trial Pro automatico anche se plan='pro_trial' o similari
-    if str(plan).startswith("pro"):
-        plan = "pro"
-    elif str(plan).startswith("enterprise"):
-        plan = "enterprise"
-    else:
-        plan = "free"
+    plan = getattr(user, "plan", "free")
+    if plan == "pro" and not getattr(user, "stripe_subscription_id", None):
+        trial_end = getattr(user, "trial_ends_at", None)
+        if trial_end:
+            try:
+                end = datetime.fromisoformat(trial_end.replace("Z", "+00:00"))
+                if end.tzinfo is None:
+                    end = end.replace(tzinfo=timezone.utc)
+                if end <= datetime.now(timezone.utc):
+                    plan = "free"
+            except (TypeError, ValueError):
+                plan = "free"
     return feature in PLAN_FEATURES.get(plan, set())
+
+
+def _authenticated_user(user):
+    from core import auth
+    actor = auth.current_user()
+    if actor is None or getattr(user, "id", None) != actor.id:
+        raise PermissionError("Account non autorizzato")
+    return actor
 
 
 # ============================================================================
@@ -131,8 +145,9 @@ def feature_enabled(user, feature: str) -> bool:
 def start_checkout(user, plan: Plan, cycle: BillingCycle = "monthly",
                     success_url: str = "", cancel_url: str = "") -> str:
     """Crea sessione Stripe Checkout. Restituisce URL di redirect."""
-    if plan == "free":
-        raise ValueError("Free plan non richiede checkout")
+    user = _authenticated_user(user)
+    if plan not in ("pro", "enterprise") or cycle not in ("monthly", "yearly"):
+        raise ValueError("Piano o ciclo non valido")
     stripe = _stripe()
     price_id = _price_id(plan, cycle)
     # Riusa stripe_customer_id se esiste, altrimenti crea
@@ -169,6 +184,7 @@ def start_checkout(user, plan: Plan, cycle: BillingCycle = "monthly",
 
 def open_customer_portal(user, return_url: str = "") -> str:
     """URL Stripe Customer Portal per gestione abbonamento."""
+    user = _authenticated_user(user)
     if not getattr(user, "stripe_customer_id", None):
         raise ValueError("Utente senza stripe_customer_id (mai sottoscritto)")
     stripe = _stripe()
@@ -202,152 +218,122 @@ def handle_webhook(payload: bytes, signature: str) -> dict:
 
     et = event["type"]
     ev_id = event.get("id")
-    # Idempotency: Stripe ritrasmette gli eventi (retry su 5xx, replay). Un
-    # claim atomico su event.id evita di applicare due volte lo stesso cambio
-    # di piano. Se l'evento e' gia' stato visto, short-circuit.
-    if ev_id and not _claim_event(ev_id, et):
-        return {"received": True, "type": et, "id": ev_id, "duplicate": True}
-
+    if not ev_id:
+        raise ValueError("Evento Stripe senza id")
+    created = event.get("created")
+    if type(created) is not int:
+        raise ValueError("Evento Stripe senza timestamp valido")
     data = event["data"]["object"]
-    if et == "checkout.session.completed":
-        _on_checkout_completed(data)
-    elif et in ("customer.subscription.created",
-                 "customer.subscription.updated"):
-        _on_subscription_change(data)
-    elif et == "customer.subscription.deleted":
-        _on_subscription_deleted(data)
-    elif et == "invoice.payment_succeeded":
-        _on_payment_succeeded(data)
-    elif et == "invoice.payment_failed":
-        _on_payment_failed(data)
-
+    from core import auth
+    auth.init_db()
+    # Deduplication and plan change are one SQLite transaction. If a change
+    # fails, rollback the receipt so a Stripe retry can process it again.
+    with closing(auth._conn()) as c:
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            c.execute("CREATE TABLE IF NOT EXISTS processed_stripe_events ("
+                      "id TEXT PRIMARY KEY, type TEXT, processed_at TEXT DEFAULT (datetime('now')))")
+            c.execute("CREATE TABLE IF NOT EXISTS stripe_user_event_clock ("
+                      "user_id TEXT PRIMARY KEY, created INTEGER NOT NULL)")
+            if not _claim_event(c, ev_id, et):
+                c.commit()
+                return {"received": True, "type": et, "id": ev_id, "duplicate": True}
+            if et == "checkout.session.completed":
+                # Completion alone need not mean paid: subscription events
+                # are authoritative for access; do not grant based on checkout metadata.
+                pass
+            elif et in ("customer.subscription.created", "customer.subscription.updated",
+                        "customer.subscription.deleted"):
+                _apply_subscription_event(c, data, created, et == "customer.subscription.deleted")
+            c.commit()
+        except Exception:
+            c.rollback()
+            raise
     try:
         from core.audit import log as audit_log
-        audit_log(f"stripe.{et}",
-                  resource_type="stripe_event",
-                  resource_id=event.get("id"),
+        audit_log(f"stripe.{et}", resource_type="stripe_event", resource_id=ev_id,
                   payload={"type": et})
     except Exception:
         pass
-
-    return {"received": True, "type": et, "id": event.get("id")}
-
-
-# ============================================================================
-# IDEMPOTENCY STORE (dedup eventi Stripe)
-# ============================================================================
-def _claim_event(event_id: str, event_type: str) -> bool:
-    """Registra un evento Stripe in modo atomico.
-
-    Ritorna True se l'evento e' nuovo (claim riuscito, da processare),
-    False se gia' presente (duplicato/replay -> da ignorare). La UNICITA'
-    della PRIMARY KEY + INSERT OR IGNORE rende il claim atomico anche con
-    consegne concorrenti. In caso di errore DB, fail-open (True): meglio
-    riprocessare che perdere un evento di pagamento.
-    """
-    try:
-        from core import auth
-        with auth._conn() as c:  # noqa: SLF001
-            c.execute(
-                "CREATE TABLE IF NOT EXISTS processed_stripe_events ("
-                "  id TEXT PRIMARY KEY,"
-                "  type TEXT,"
-                "  processed_at TEXT DEFAULT (datetime('now'))"
-                ")"
-            )
-            cur = c.execute(
-                "INSERT OR IGNORE INTO processed_stripe_events (id, type) "
-                "VALUES (?, ?)",
-                (event_id, event_type),
-            )
-            return cur.rowcount > 0
-    except Exception:
-        return True
+    return {"received": True, "type": et, "id": ev_id}
 
 
-# ============================================================================
-# WEBHOOK HANDLERS (privati)
-# ============================================================================
-def _on_checkout_completed(session) -> None:
-    user_id = (session.get("metadata") or {}).get("user_id")
-    plan = (session.get("metadata") or {}).get("plan", "pro")
-    sub_id = session.get("subscription")
-    if user_id:
-        _update_user_plan(user_id, plan=plan, subscription_id=sub_id,
-                           trial_ends_at=None)
+def _claim_event(c, event_id: str, event_type: str) -> bool:
+    cur = c.execute("INSERT OR IGNORE INTO processed_stripe_events (id, type) VALUES (?, ?)",
+                    (event_id, event_type))
+    return cur.rowcount > 0
 
 
-def _on_subscription_change(sub) -> None:
-    user_id = (sub.get("metadata") or {}).get("user_id")
+def _apply_subscription_event(c, sub, created: int, deleted: bool) -> None:
+    metadata = sub.get("metadata") or {}
+    user_id = metadata.get("user_id")
+    customer_id = sub.get("customer")
+    sub_id = sub.get("id")
+    if not (user_id and customer_id and sub_id):
+        raise ValueError("Evento abbonamento senza riferimenti obbligatori")
+    row = c.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    if not row:
+        raise ValueError("Utente Stripe non trovato")
+    if row["stripe_customer_id"] != customer_id or metadata.get("tenant_id") != row["tenant_id"]:
+        raise ValueError("Evento Stripe non corrispondente all'account")
+    clock = c.execute("SELECT created FROM stripe_user_event_clock WHERE user_id = ?", (user_id,)).fetchone()
+    if clock and created < clock["created"]:
+        return
     status = sub.get("status")
-    # status valori Stripe: trialing, active, past_due, canceled, unpaid, ...
-    if status in ("canceled", "unpaid"):
-        new_plan = "free"
+    plan = metadata.get("plan")
+    if plan not in ("pro", "enterprise"):
+        raise ValueError("Piano Stripe non riconosciuto")
+    # Grant only paid/trialing statuses; preserve the pre-existing documented
+    # grace for an already active past_due subscription, not a new account.
+    if deleted or status in ("canceled", "unpaid", "incomplete_expired", "paused", "incomplete"):
+        if row["stripe_subscription_id"] not in (None, sub_id):
+            return  # old subscription must not cancel a newer one
+        new_plan, new_sub = "free", None if deleted or status in ("canceled", "incomplete_expired") else sub_id
+    elif status in ("active", "trialing"):
+        prices = {str(v): key.split("_")[1] for key, v in _cfg().items()
+                  if key in ("price_pro_monthly", "price_pro_yearly",
+                             "price_enterprise_monthly", "price_enterprise_yearly") and v}
+        items = (sub.get("items") or {}).get("data", [])
+        if len(items) != 1:
+            raise ValueError("Prezzo Stripe non univoco")
+        price = items[0].get("price") or {}
+        if prices.get(str(price.get("id", ""))) != plan:
+            raise ValueError("Prezzo Stripe non coerente con il piano")
+        if status == "trialing" and (not isinstance(sub.get("trial_end"), (int, float)) or sub["trial_end"] <= datetime.now(timezone.utc).timestamp()):
+            raise ValueError("Trial Stripe scaduto o privo di termine")
+        new_plan, new_sub = plan, sub_id
+    elif status == "past_due" and row["stripe_subscription_id"] == sub_id and row["plan"] in ("pro", "enterprise"):
+        new_plan, new_sub = row["plan"], sub_id
     else:
-        new_plan = (sub.get("metadata") or {}).get("plan", "pro")
-    if user_id:
-        _update_user_plan(user_id, plan=new_plan, subscription_id=sub.get("id"))
-
-
-def _on_subscription_deleted(sub) -> None:
-    user_id = (sub.get("metadata") or {}).get("user_id")
-    if user_id:
-        _update_user_plan(user_id, plan="free", subscription_id=None)
-
-
-def _on_payment_succeeded(invoice) -> None:
-    # Solo audit (no state change — la subscription_updated gestisce il rinnovo)
-    pass
-
-
-def _on_payment_failed(invoice) -> None:
-    # Policy: nessun downgrade immediato su singolo pagamento fallito (grace
-    # implicito). Stripe gestisce il dunning (retry automatici) e, se il
-    # pagamento resta insoluto, emette 'customer.subscription.deleted' ->
-    # _on_subscription_deleted declassa il piano a 'free'. Un grace-period
-    # esplicito a giorni richiederebbe la persistenza del timestamp di
-    # fallimento + un check all'accesso: e' una decisione di policy/fatturazione
-    # (tocca gli accessi a pagamento), volutamente NON implementata qui.
-    pass
+        new_plan, new_sub = "free", sub_id
+    # Timestamp granularity is one second. A conflicting event at an equal
+    # timestamp cannot be safely ordered: refuse to re-grant a revoked plan.
+    if clock and created == clock["created"] and row["plan"] == "free" and new_plan != "free":
+        raise RuntimeError("Eventi Stripe concorrenti: riconciliazione necessaria")
+    _update_user_plan(c, user_id, plan=new_plan, subscription_id=new_sub,
+                      trial_ends_at=None)
+    c.execute("INSERT INTO stripe_user_event_clock(user_id, created) VALUES (?, ?) "
+              "ON CONFLICT(user_id) DO UPDATE SET created=excluded.created", (user_id, created))
 
 
 # ============================================================================
 # DB HELPERS (SQLite via core.auth)
 # ============================================================================
 def _persist_customer_id(user_id: str, customer_id: str) -> None:
-    try:
-        from core import auth
-        with auth._conn() as c:  # noqa: SLF001
-            c.execute("UPDATE users SET stripe_customer_id = ? WHERE id = ?",
-                       (customer_id, user_id))
-    except Exception:
-        pass
+    from core import auth
+    with closing(auth._conn()) as c:
+        cur = c.execute("UPDATE users SET stripe_customer_id = ? WHERE id = ?",
+                        (customer_id, user_id))
+        if cur.rowcount != 1:
+            raise RuntimeError("Impossibile salvare il cliente Stripe")
 
 
-def _update_user_plan(user_id: str, *,
-                       plan: str | None = None,
-                       subscription_id: str | None = "__NOCHANGE__",
-                       trial_ends_at: str | None = "__NOCHANGE__") -> None:
-    try:
-        from core import auth
-        sets = []
-        params: list = []
-        if plan is not None:
-            sets.append("plan = ?")
-            params.append(plan)
-        if subscription_id != "__NOCHANGE__":
-            sets.append("stripe_subscription_id = ?")
-            params.append(subscription_id)
-        if trial_ends_at != "__NOCHANGE__":
-            sets.append("trial_ends_at = ?")
-            params.append(trial_ends_at)
-        if not sets:
-            return
-        params.append(user_id)
-        with auth._conn() as c:  # noqa: SLF001
-            c.execute(f"UPDATE users SET {', '.join(sets)} WHERE id = ?", params)
-    except Exception:
-        pass
+def _update_user_plan(c, user_id: str, *, plan: str, subscription_id: str | None,
+                      trial_ends_at: str | None) -> None:
+    cur = c.execute("UPDATE users SET plan=?, stripe_subscription_id=?, trial_ends_at=? WHERE id=?",
+                    (plan, subscription_id, trial_ends_at, user_id))
+    if cur.rowcount != 1:
+        raise RuntimeError("Impossibile aggiornare il piano Stripe")
 
 
 # ============================================================================
@@ -368,11 +354,13 @@ def get_subscription_status(user) -> dict:
 
 def cancel_subscription(user) -> None:
     """Cancella abbonamento alla fine del periodo già pagato."""
+    user = _authenticated_user(user)
     if not getattr(user, "stripe_subscription_id", None):
-        return
+        raise ValueError("Nessun abbonamento da annullare")
     stripe = _stripe()
-    stripe.Subscription.modify(user.stripe_subscription_id,
-                                cancel_at_period_end=True)
+    result = stripe.Subscription.modify(user.stripe_subscription_id, cancel_at_period_end=True)
+    if not result.get("cancel_at_period_end"):
+        raise RuntimeError("Annullamento dell’abbonamento non confermato")
     try:
         from core.audit import log as audit_log
         audit_log("subscription_cancellation_requested", user_id=user.id,

@@ -16,6 +16,9 @@ del regime attivo.
 from __future__ import annotations
 
 from typing import Any
+import math
+from core.constants import (DM2022_THRESHOLDS, DM2022_LNG_LABEL, DM2022_UNSPECIFIED_LABEL,
+                            normalize_dm2022_end_use)
 
 from core.monthly_aggregate import MonthlyAggregate
 
@@ -70,6 +73,11 @@ def evaluate_monthly_sustainability(
     """
     rc = regime_constraints or {}
     th = _normalize_threshold(threshold, default=80.0)
+    is_dm2022 = "DM 2022" in regime.upper().replace("DM2022", "DM 2022")
+    destination = normalize_dm2022_end_use(rc.get("end_use"))
+    if is_dm2022:
+        legal_min = DM2022_THRESHOLDS[destination] * 100.0
+        th = max(legal_min, th) if math.isfinite(th) else legal_min
     saving = float(getattr(monthly_agg, "saving_pct", 0.0))
     margin = saving - th
 
@@ -172,7 +180,7 @@ def evaluate_monthly_sustainability(
         if cap_peak_days:
             peak_note = f" (info: {len(cap_peak_days)} giorno/i di picco sopra cap, non bloccanti — la verifica è mensile)"
         constraints_status.append({
-            "name": "Cap autorizzativo Sm3/h (media mensile)",
+            "name": "Controllo gestionale Sm3/h (media mensile, titolo da verificare)",
             "ok": ok,
             "value": float(sm3h_mensile_medio),
             "limit": cap_value,
@@ -202,10 +210,34 @@ def evaluate_monthly_sustainability(
         })
 
     constraints_ok = all(c["ok"] for c in constraints_status)
-    saving_ok = saving >= th
-
+    saving_ok = math.isfinite(saving) and saving >= th
+    simulation_pass = bool(saving_ok and constraints_ok)
+    gaps = ["Basi energetiche dei fattori e percorso UNI da verificare",
+            "Certificazione delle partite ed equilibrio di massa da verificare",
+            "Capacità di stoccaggio e misure dirette off-gas da verificare",
+            "Titolo autorizzativo e criteri specifici da verificare"]
+    if is_dm2022:
+        if not rc.get("end_use") or destination == DM2022_UNSPECIFIED_LABEL:
+            gaps.append("Destinazione trasporti/biometano da precisare")
+            simulation_pass = False
+        if destination == DM2022_LNG_LABEL:
+            gaps.append("Percorso BioGNL non modellato")
+            simulation_pass = False
+        if destination != normalize_dm2022_end_use(None):
+            gaps.append("Materie prime ammissibili per i trasporti da verificare")
+        if cap_value and (float(getattr(monthly_agg, "total_hours", 0) or 0) <= 0
+                          or float(getattr(monthly_agg, "remi_vb_total", 0) or 0) <= 0):
+            simulation_pass = False
+            gaps.append("Ore o letture REMI mancanti: cap non valutabile")
+        if int(getattr(monthly_agg, "n_days_with_data", 0) or 0) <= 0:
+            simulation_pass = False
     return {
-        "compliant": bool(saving_ok and constraints_ok),
+        # Legacy generic callers receive numerical outcome only. DM 2022 must
+        # never be represented as legally compliant without evidence.
+        "compliant": False if is_dm2022 else simulation_pass,
+        "simulation_pass": simulation_pass,
+        "regulatory_status": "non_valutabile",
+        "regulatory_gaps": gaps,
         "saving": saving,
         "threshold": th,
         "margin": margin,
