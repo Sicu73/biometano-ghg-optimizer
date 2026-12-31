@@ -231,7 +231,10 @@ def build_output_model(ctx: dict) -> dict:
     # --- business_plan_table (solo DM 2022) ----------------------------------
     bp_result: dict | None = ctx.get("bp_result")
     business_plan_table = _build_bp_table(bp_result)
-    bp_summary = {key: bp_result[key] for key in ("discount_rate_pct", "eligible_capex_eur", "grant_ceiling_eur", "pnrr_grant") if isinstance(bp_result, dict) and key in bp_result}
+    bp_summary = {key: bp_result[key] for key in ("discount_rate_pct", "eligible_capex_eur", "grant_ceiling_eur", "pnrr_grant", "pnrr_quota_pct", "historical_pnrr_awarded", "historical_pnrr_reference") if isinstance(bp_result, dict) and key in bp_result}
+    if isinstance(bp_result, dict) and not bp_summary.get("historical_pnrr_awarded"):
+        bp_summary["historical_pnrr_awarded"] = False
+        bp_summary["historical_pnrr_reference"] = None
     if "discount_rate_pct" not in bp_summary and ctx.get("discount_rate_pct") is not None:
         bp_summary["discount_rate_pct"] = ctx["discount_rate_pct"]
 

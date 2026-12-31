@@ -27,6 +27,8 @@ Sicurezza:
 from __future__ import annotations
 
 import os
+import json
+from collections.abc import Mapping
 import re
 import sqlite3
 import uuid
@@ -197,11 +199,36 @@ def _decode_token(token: str) -> Optional[tuple[str, int]]:
 # ============================================================================
 # DEMO MODE
 # ============================================================================
+_PUBLIC_DEMO_PROFILE = Path(__file__).resolve().parent.parent / ".streamlit" / "public_demo_profile.json"
+
+
+def _explicit_repository_public_demo() -> bool:
+    """Only a deliberately committed, exact, non-secret profile enables demo."""
+    try:
+        # Preserve pairs so duplicate keys (including contradictory settings)
+        # cannot be silently reduced to a last-write-wins object.
+        pairs = json.loads(_PUBLIC_DEMO_PROFILE.read_text(encoding="utf-8"), object_pairs_hook=lambda p: p)
+        return (isinstance(pairs, list) and len(pairs) == 1
+                and isinstance(pairs[0], tuple) and pairs[0][0] == "public_demo"
+                and pairs[0][1] is True)
+    except (OSError, UnicodeError, ValueError, TypeError):
+        return False
+
+
 def is_demo_mode() -> bool:
-    """Demo must be explicitly configured: missing/invalid settings fail closed."""
+    """Explicit private setting wins; invalid/unreadable config fails closed.
+
+    Without an auth.demo_mode setting, only the deliberately committed public
+    profile can enable this repository's isolated, synthetic-data demo.
+    """
     try:
         import streamlit as st
-        return st.secrets.get("auth", {}).get("demo_mode", False) is True
+        auth_config = st.secrets.get("auth", {})
+        if not isinstance(auth_config, Mapping):
+            return False
+        if "demo_mode" in auth_config:
+            return auth_config["demo_mode"] is True
+        return _explicit_repository_public_demo()
     except Exception:
         return False
 

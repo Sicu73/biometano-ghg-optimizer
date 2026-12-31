@@ -168,7 +168,7 @@ def test_english_feed_selection_survives_rerun(tmp_db):  # noqa: F811
 
 
 def _hero_vs_full(at):
-    irr = [_num(m.value) for m in _metrics(at, "IRR Equity")]
+    irr = [None if m.value == "—" else _num(m.value) for m in _metrics(at, "IRR Equity")]
     npv = [_num(m.value) for m in _metrics(at, "NPV")]
     labels = [m.label for m in _metrics(at, "NPV")]
     assert len(irr) == 2 and len(npv) == 2, (irr, npv)
@@ -181,20 +181,29 @@ def test_hero_bp_matches_full_bp_on_first_run_and_after_pnrr_change(tmp_db):  # 
     assert irr[0] == irr[1], irr
     assert abs(npv[0] - npv[1]) < 0.051, npv
 
-    # Without verified eligible CAPEX, changing a percentage cannot create an incentive.
-    eligible = [n for n in at.number_input if n.key == "bp_eligible_capex_eur"][0]
-    assert eligible.value == 0.0
-    [n for n in at.number_input if n.key == "bp_pnrr_pct"][0].set_value(10.0).run()
+    # New project: no automatic grant, nor a historical tariff.
+    assert _ni(at, "bp_pnrr_pct").value == 0.0
+    assert _ni(at, "bp_pnrr_pct").disabled
+    assert _ni(at, "bp_tariffa_base_input").value == 35.0
+    assert not [c for c in at.checkbox if c.key == "bp_historical_pnrr_awarded"][0].value
+    [c for c in at.checkbox if c.key == "bp_historical_pnrr_awarded"][0].check().run()
+    assert _ni(at, "bp_pnrr_pct").disabled  # missing reference
+    [n for n in at.text_input if n.key == "bp_historical_pnrr_reference"][0].set_value("DEMO-FITTIZIO").run()
+    _ni(at, "bp_tariffa_base_input").set_value(145.0).run()
+    irr, npv, _ = _hero_vs_full(at)
+    assert irr[0] == irr[1]
+    assert _ni(at, "bp_eligible_capex_eur").value == 0.0
+    _ni(at, "bp_pnrr_pct").set_value(40.0).run()
     irr2, npv2, _ = _hero_vs_full(at)
-    assert irr2 == irr, (irr, irr2)
-    assert abs(npv2[0] - npv[0]) < 0.051 and abs(npv2[1] - npv[1]) < 0.051
-
-    # Explicit eligibility changes the scenario; hero and detailed plan must agree.
-    [n for n in at.number_input if n.key == "bp_eligible_capex_eur"][0].set_value(1_000_000.0).run()
-    [n for n in at.number_input if n.key == "bp_pnrr_pct"][0].set_value(40.0).run()
+    assert irr2 == irr and npv2 == npv
+    _ni(at, "bp_eligible_capex_eur").set_value(1_000_000.0).run()
     irr3, npv3, _ = _hero_vs_full(at)
-    assert irr3[0] == irr3[1] and irr3[0] > irr[0], (irr, irr3)
-    assert abs(npv3[0] - npv3[1]) < 0.051 and npv3[1] > npv[1], (npv, npv3)
+    assert irr3[0] == irr3[1] and npv3[1] > npv[1]
+    assert abs(npv3[0] - npv3[1]) < 0.051
+    [c for c in at.checkbox if c.key == "bp_historical_pnrr_awarded"][0].uncheck().run()
+    assert _ni(at, "bp_pnrr_pct").disabled
+    assert all(not m.delta or "PNRR storico" not in m.delta for m in _metrics(at, "Equity richiesto"))
+
 
 
 def test_default_scenario_is_valid_every_month(tmp_db):  # noqa: F811
@@ -209,11 +218,17 @@ def test_default_scenario_is_valid_every_month(tmp_db):  # noqa: F811
                and "non è valutabile" in str(w.value).lower() for w in at.warning)
 
 
+def _declare_historical_demo(at):
+    [c for c in at.checkbox if c.key == "bp_historical_pnrr_awarded"][0].check().run()
+    [n for n in at.text_input if n.key == "bp_historical_pnrr_reference"][0].set_value("DEMO-FITTIZIO").run()
+
+
 def test_revenue_table_inherits_plant_tariff(tmp_db):  # noqa: F811
     """DM 2022: tariffa d'impianto (TR aggiudicata + premi). La tabella
     ricavi per biomassa partiva da 120 €/MWh fissi mentre il BP usava
     TR + premi (129,8): ricavi a video, export e BP divergevano."""
     at = _app(tmp_db)
+    _declare_historical_demo(at)
     # «Tariffa applicata» ha 1 decimale, la media ponderata 2: tolleranza 0,05
     assert abs(_one(at, "Tariffa media ponderata") - _one(at, "Tariffa applicata")) <= 0.05
 
@@ -231,6 +246,7 @@ def test_manual_tariff_override_survives_plant_tariff_change(tmp_db):  # noqa: F
     at = _make_demo_app()
     at.session_state["tariff_overrides_eur_mwh_biometano"] = {"Liquame suino": 50.0}
     at.run()
+    _declare_historical_demo(at)
     assert not at.exception
     media0 = _one(at, "Tariffa media ponderata")
     assert media0 < _one(at, "Tariffa applicata") - 0.5, "override non applicato"
@@ -243,6 +259,7 @@ def test_manual_tariff_override_survives_plant_tariff_change(tmp_db):  # noqa: F
 def test_plant_tariff_with_third_decimal_5_creates_no_override(tmp_db):  # noqa: F811
     """53,985 €/MWh è mostrata 53,98: non deve diventare un override."""
     at = _app(tmp_db)
+    _declare_historical_demo(at)
     [s for s in at.slider if s.key == "bp_ribasso"][0].set_value(0.0).run()
     [c for c in at.checkbox if c.key == "bp_pm_on"][0].uncheck().run()
     [c for c in at.checkbox if c.key == "bp_pu_on"][0].uncheck().run()
@@ -264,6 +281,7 @@ def test_tariff_and_capex_follow_plant_type_and_size(tmp_db):  # noqa: F811
     finché l'utente non li modifica. Prima: TR ferma a 118 e CAPEX sempre
     38.000 (chiavi "Nuova costruzione" vs "nuova_costruzione")."""
     at = _app(tmp_db)                                   # 300 Smc/h -> fascia B
+    _declare_historical_demo(at)
     assert _ni(at, "bp_tariffa_base_input").value == 118.0
     assert _ni(at, "bp_input_capex").value == 38_000.0
 

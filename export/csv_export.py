@@ -232,6 +232,13 @@ def _append_metadata(buf: io.StringIO, output_model: dict, sheet: str) -> None:
         bp = output_model.get("business_plan_summary", {})
         if bp.get("discount_rate_pct") is not None:
             buf.write(f"# WACC (%): {_fmt_csv(bp['discount_rate_pct'])}\r\n")
+        historical = bp.get("historical_pnrr_awarded") is True
+        reference = str(bp.get("historical_pnrr_reference") or "").replace("\r", " ").replace("\n", " ")
+        buf.write(f"# PNRR storico assegnato (dichiarato): {'Si' if historical else 'No'}\r\n")
+        buf.write(f"# Contributo PNRR storico (EUR): {_fmt_csv(bp.get('pnrr_grant', 0.0))}\r\n")
+        if historical and reference:
+            buf.write(f"# Riferimento assegnazione dichiarato: {reference}\r\n")
+        buf.write("# Nuovi progetti: nessun PNRR. Sostegno futuro non assunto nel modello.\r\n")
     warnings = output_model.get("warnings", [])
     errors = output_model.get("errors", [])
     for w in warnings:

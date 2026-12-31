@@ -65,8 +65,8 @@ from i18n_runtime import t as _t, get_lang, render_lang_selector, translate_df
 try:
     from core.version import __version__ as _APP_VERSION, FOOTER as _APP_FOOTER
 except Exception:  # noqa: BLE001
-    _APP_VERSION = "0.5.0"
-    _APP_FOOTER = "Metan.iQ v0.5.0 — © 2026"
+    _APP_VERSION = "0.6.0"
+    _APP_FOOTER = "Metan.iQ v0.6.0 — © 2026"
 
 # ── BMT (Biochemical Methane Test) — override resa certificata laboratorio ──
 from bmt_override import (
@@ -452,7 +452,7 @@ BP_DURATA_TARIFFA_ANNI        = 15       # DM 2022
 BP_INFLAZIONE_DEFAULT_PCT     = 2.5      # % annua per OPEX
 BP_AMMORTAMENTO_ANNI          = 22       # impianti biometano (10% media DLgs 38/2018)
 BP_TAX_RATE_PCT               = 24.0     # IRES
-BP_PNRR_QUOTA_PCT_DEFAULT     = 40.0     # % contributo a fondo perduto (M2C2)
+BP_PNRR_QUOTA_PCT_DEFAULT     = 0.0      # nessun contributo automatico; solo concessioni storiche dichiarate
 BP_MASSIMALE_SPESA_EUR_PER_SMCH = 32817.23  # massimale GSE €/(Smc/h)
 
 
@@ -1206,7 +1206,7 @@ st.set_page_config(
     page_title="Metan.iQ — Biometano DM 2022 (RED III)",
     page_icon="🧬",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="auto",
 )
 
 # ===========================================================
@@ -1979,7 +1979,7 @@ st.markdown(
         font-size: 0.92rem;
         color: {TEXT_SECOND};
     }}
-    @media (max-width: 760px) {{
+    @media (max-width: 900px) {{
         .block-container {{
             padding-left: 1rem !important;
             padding-right: 1rem !important;
@@ -1989,16 +1989,27 @@ st.markdown(
             border-radius: 24px;
             margin-bottom: 24px;
         }}
+        .methaniq-header::after {{
+            display: none;
+        }}
         .methaniq-header h1 {{
             font-size: 2.4rem !important;
         }}
         .methaniq-header .tagline {{
             font-size: 1rem;
-            line-height: 1.55;
+            line-height: 1.45;
+        }}
+        .methaniq-header .pills {{
+            flex-wrap: wrap;
+            gap: 8px;
+            margin-top: 22px;
         }}
         .methaniq-header .pill {{
+            max-width: 100%;
             font-size: 0.72rem;
-            padding: 7px 12px;
+            padding: 7px 10px;
+            white-space: normal;
+            overflow-wrap: anywhere;
         }}
         .methaniq-credit {{
             padding: 18px;
@@ -5379,12 +5390,19 @@ with tab_plan:
     # Fallback alla costante FOSSIL_COMPARATOR=80 al primo run (session_state vuoto).
     fossil_comparator = st.session_state.get("fossil_comparator_active", FOSSIL_COMPARATOR)
     st.divider()
-    st.header(_t("🧬 DM 2022 — Configurazione Impianto & Incentivi"))
+    st.header(_t("🧬 Configurazione impianto e scenari economici"))
+    st.info(_t("Nuovi progetti: nessun incentivo PNRR automatico. La Legge 30 dicembre 2026 n. 242, art. 1, commi 468–471, prevede una nuova misura per usi non trasporto, escluso il termoelettrico, da attuare con decreto entro 60 giorni e subordinata all’approvazione europea. Non sono ancora operative tariffe o contributi automatici nel simulatore."))
+    st.caption(_t("Nuovo schema: tariffa operativa con componenti del prezzo gas; contributo fino al 40% dei costi ammissibili. Stanziamenti: 100 milioni nel 2028 e 300 milioni annui nel 2029 e 2030. Non costituisce ammissione al sostegno.") + " [Fonte GU](https://www.gazzettaufficiale.it/eli/id/2026/12/30/26G00262/sg)")
+    bp_pnrr_declared = st.checkbox(_t("Simula un impianto con concessione storica DM 2022 / PNRR già assegnata"), value=False, key="bp_historical_pnrr_awarded")
+    bp_pnrr_reference = st.text_input(_t("Riferimento concessione storica dichiarata (fittizio in demo)"), value="", key="bp_historical_pnrr_reference", disabled=not bp_pnrr_declared, help=_t("Il simulatore non verifica il documento di concessione. Non inserire dati reali nella demo."))
+    bp_historical_pnrr_awarded = bool(bp_pnrr_declared and bp_pnrr_reference.strip())
+    if bp_pnrr_declared and not bp_historical_pnrr_awarded:
+        st.warning(_t("Riferimento non indicato: nessuna tariffa o concessione storica applicata."))
 
     # ── 1. TIPOLOGIA IMPIANTO ──────────────────────────────────────────
     st.subheader("🏭 " + _t("Tipologia impianto"))
     st.caption(_t(
-        "La tipologia determina la **tariffa di riferimento** base a cui si partecipa all'asta GSE. "
+        "La tipologia determina il riferimento storico delle aste DM 2022; non è una tariffa disponibile per nuovi progetti. "
         "Nuova costruzione e ampliamento hanno la tariffa più alta; "
         "riconversione parziale la più bassa (impianto CHP esistente che dedica parte del biogas a biometano)."
     ))
@@ -5407,7 +5425,7 @@ with tab_plan:
     st.subheader("🎯 " + _t("Destinazione d'uso biometano"))
     st.caption(_t(
         "La destinazione d'uso determina la **soglia GHG saving** richiesta (RED III) "
-        "e il comparator fossile. Non cambia la tariffa base ma può aprire accesso a mercati diversi."
+        "e il comparatore fossile storico DM 2022; non prova ammissibilità al nuovo sostegno."
     ))
 
     bp_dest_use = st.selectbox(
@@ -5423,7 +5441,7 @@ with tab_plan:
     )
     _dest_info = BP_DEST_USE[bp_dest_use]
     st.info(
-        f"📋 **Soglia GHG saving RED III**: ≥ {fmt_it(_dest_info['ghg_thr']*100, 0, '%')} · "
+        f"📋 **Soglia tecnica di simulazione DM 2022 / RED III**: ≥ {fmt_it(_dest_info['ghg_thr']*100, 0, '%')} · "
         f"**Comparator fossile**: {fmt_it(_dest_info['cmp'], 0)} gCO₂/MJ"
     )
 
@@ -5455,13 +5473,13 @@ with tab_plan:
         index=_mecca_default,
         horizontal=True,
         help=_t(
-            "• **TO (Omnicomprensiva)**: GSE ritira il biometano e le GO — disponibile solo ≤ 250 Smc/h in rete con obbligo di connessione terzi. Incasso garantito.\n"
+            "• **TO (Omnicomprensiva)**: GSE ritira il biometano e le GO — disponibile solo ≤ 250 Smc/h in rete con obbligo di connessione terzi. Condizioni della concessione storica da verificare.\n"
             "• **TP (Premio)**: il produttore vende il gas sul mercato autonomamente; l'incentivo = TR_aggiudicata − (prezzo_gas_PSV + valore_GO). Più flessibile ma esposto al mercato."
         ),
-        key="bp_mecca",
+        key="bp_mecca", disabled=not bp_historical_pnrr_awarded,
     )
 
-    if bp_mecca == BP_MECCA_TP:
+    if bp_historical_pnrr_awarded and bp_mecca == BP_MECCA_TP:
         _col_g, _col_go = st.columns(2)
         with _col_g:
             bp_prezzo_gas = st.number_input(
@@ -5484,27 +5502,27 @@ with tab_plan:
         bp_prezzo_go  = BP_PREZZO_GO_DEFAULT
 
     # ── 4. TARIFFA BASE + RIBASSO ──────────────────────────────────────
-    st.subheader("💰 " + _t("Tariffa di riferimento & ribasso d'asta"))
+    st.subheader("💰 " + _t("Prezzo di vendita ipotetico / tariffa storica"))
 
     _tr_auto = BP_TARIFFE_REF[bp_plant_type][_fascia]
     st.caption(
-        f"📐 **TR normativa** ({BP_PLANT_TYPES[bp_plant_type]['label']} · {_fascia_label}): "
+        f"📐 **Riferimento storico DM 2022 (non operativo per nuovi progetti)** ({BP_PLANT_TYPES[bp_plant_type]['label']} · {_fascia_label}): "
         f"**{fmt_it(_tr_auto, 1)} €/MWh** "
         f"(fonte: DM 15/9/2022 + adeguamento ISTAT 4° bando PNRR)"
     )
 
     # Segue la TR normativa (tipo + fascia) finché l'utente non la modifica.
-    _follow_auto_default("bp_tariffa_base_input", float(_tr_auto))
+    _follow_auto_default("bp_tariffa_base_input", float(_tr_auto) if bp_historical_pnrr_awarded else float(BP_PREZZO_GAS_DEFAULT))
     # CAPEX di default del tipo impianto: allineato QUI perché l'hero KPI
     # (più sotto) lo legge prima del «Business Plan completo» che lo mostra.
     _follow_auto_default("bp_input_capex", _bp_capex_default(bp_plant_type))
     bp_tariffa_eur_mwh = st.number_input(
-        _t("Tariffa di riferimento [€/MWh] — modificabile"),
-        min_value=50.0, max_value=300.0,
+        _t("Tariffa storica dichiarata [€/MWh]" if bp_historical_pnrr_awarded else "Prezzo di vendita illustrativo [€/MWh] — modificabile"),
+        min_value=0.0, max_value=300.0,
         step=0.5,
         help=_t(
-            "Valore normativo pre-calcolato in base alla tipologia e alla fascia produttiva. "
-            "Modificalo se hai ricevuto una TR diversa dal GSE o per scenari what-if."
+            "Scenario economico modificabile; il prezzo illustrativo non è una quotazione corrente né incentivo. "
+            "Se concessione storica dichiarata, inserire la tariffa effettiva del provvedimento."
         ),
         key="bp_tariffa_base_input",
     )
@@ -5513,38 +5531,20 @@ with tab_plan:
         min_value=0.0, max_value=30.0,
         value=BP_RIBASSO_DEFAULT_PCT, step=0.5,
         help=_t("Ribasso offerto in fase di asta GSE. Tariffa aggiudicata = TR × (1 − ribasso/100)."),
-        key="bp_ribasso",
+        key="bp_ribasso", disabled=not bp_historical_pnrr_awarded,
     )
-    _tr_aggiudicata = bp_tariffa_eur_mwh * (1.0 - bp_ribasso_pct / 100.0)
+    _tr_aggiudicata = bp_tariffa_eur_mwh * (1.0 - (bp_ribasso_pct if bp_historical_pnrr_awarded else 0.0) / 100.0)
 
     # ── 5. PREMI CUMULABILI ────────────────────────────────────────────
-    st.subheader("🏆 " + _t("Premi cumulabili"))
-    st.caption(_t(
-        "⚠️ **Importante**: i valori €/MWh qui sotto NON sono quote fisse "
-        "previste dal DM 15/9/2022, ma **stime indicative** del beneficio "
-        "economico aggiuntivo ottenibile per due categorie di impianto: "
-        "(1) biometano **avanzato** (matrici Allegato IX RED III) con accesso "
-        "al mercato CIC, (2) upgrading con tecnologie qualificate "
-        "(maggior saving GHG → premi indiretti). "
-        "Personalizza i valori in base al tuo contratto specifico, all'andamento "
-        "del mercato CIC e ai requisiti del bando GSE di riferimento."
-    ))
+    st.subheader("🏆 " + _t("Premi commerciali ipotetici (nessuna garanzia)"))
+    st.caption(_t("Premi commerciali puramente ipotetici, non incentivazione normativa. Inserirli solo in uno scenario con un contratto o un’ipotesi commerciale esplicita; la classificazione Allegato IX da sola non prova qualifica del biometano o premio. Nessun premio è attivo di default."))
 
     _col_pm, _col_pu = st.columns(2)
     with _col_pm:
         bp_premio_matrice_on = st.checkbox(
-            f"🌿 {_t('Premio matrice avanzata')} (+{fmt_it(BP_PREMIO_MATRICE_DEFAULT, 0)} €/MWh)",
-            value=True,
-            help=_t(
-                "Stima del beneficio economico aggiuntivo per impianti che operano "
-                "in modalità **biometano avanzato** (> 70% in massa di feedstock "
-                "Annex IX RED III: sottoprodotti agricoli, effluenti zootecnici, "
-                "FORSU, ecc.). Il beneficio reale dipende dal contratto specifico "
-                "e dal valore di mercato dei CIC (Certificati di Immissione in "
-                "Consumo) per il settore trasporti — variabile tipicamente "
-                "60-120 €/CIC. NON è una quota fissa garantita dal DM 2022. "
-                "La quota Annex IX viene verificata nel tab «🥧 Mix annuale»."
-            ),
+            f"🌿 {_t('Premio commerciale matrice')} (+{fmt_it(BP_PREMIO_MATRICE_DEFAULT, 0)} €/MWh)",
+            value=False,
+            help=_t("Premio commerciale ipotetico dichiarato dall’utente. Nessun premio automatico in base alla quota di matrici Allegato IX; verificare contratto e classificazione."),
             key="bp_pm_on",
         )
         bp_premio_matrice_eur = st.number_input(
@@ -5553,7 +5553,7 @@ with tab_plan:
             value=BP_PREMIO_MATRICE_DEFAULT, step=0.5,
             key="bp_pm_val",
             disabled=not bp_premio_matrice_on,
-            help=_t("Inserisci il valore stimato del premio matrice avanzata (€/MWh). Questo valore si somma alla tariffa di riferimento.")
+            help=_t("Inserisci un differenziale commerciale ipotetico (€/MWh). Si somma al prezzo simulato; nessun diritto all’incentivo.")
         )
 
     with _col_pu:
@@ -5561,7 +5561,7 @@ with tab_plan:
         _upg_opt = st.session_state.get("upgrading_opt_saved", "")
         _upg_premio_auto = any(t in _upg_opt for t in BP_PREMIO_UPGRADING_TECNO)
         bp_premio_upg_on = st.checkbox(
-            f"⚙️ {_t('Premio upgrading qualificato')} (+{fmt_it(BP_PREMIO_UPGRADING_DEFAULT, 0)} €/MWh)",
+            f"⚙️ {_t('Premio commerciale upgrading')} (+{fmt_it(BP_PREMIO_UPGRADING_DEFAULT, 0)} €/MWh)",
             value=False,  # nessun premio automatico senza verifica contrattuale
             help=_t(
                 "Stima del beneficio economico INDIRETTO per impianti con "
@@ -5586,32 +5586,33 @@ with tab_plan:
 
     # Premio PNRR conto capitale
     st.markdown("---")
-    bp_pnrr_pct = st.number_input(
-        "🇪🇺 " + _t("Ipotesi contributo PNRR conto capitale [%]"),
-        min_value=0.0, max_value=65.0,
+    _bp_pnrr_input = st.number_input(
+        "🇪🇺 " + _t("Quota PNRR storica dichiarata [%]"),
+        min_value=0.0, max_value=40.0,
         value=BP_PNRR_QUOTA_PCT_DEFAULT, step=1.0,
         help=_t(
-            "Percentuale ipotetica applicata ai soli costi ammissibili indicati. "
+            "Solo concessioni storiche DM 2022 già assegnate, dichiarate dall’utente; non disponibile per nuovi progetti. "
             "Ammissibilità, massimale e condizioni da verificare nei documenti GSE."
         ),
         # La key era "bp_pnrr" mentre il contesto dell'Excel consolidato
         # legge "bp_pnrr_pct": l'export restava inchiodato al 40% di default
         # anche dopo che l'utente cambiava la quota. Nomi allineati.
-        key="bp_pnrr_pct",
+        key="bp_pnrr_pct", disabled=not bp_historical_pnrr_awarded,
     )
+    bp_pnrr_pct = float(_bp_pnrr_input) if bp_historical_pnrr_awarded else 0.0
     bp_eligible_capex = st.number_input(
         _t("CAPEX ammissibile ipotizzato [€]"), min_value=0.0, value=0.0,
-        step=10000.0, key="bp_eligible_capex_eur",
+        step=10000.0, key="bp_eligible_capex_eur", disabled=not bp_historical_pnrr_awarded,
         help=_t("Importo da documentare. Zero = nessun contributo stimato."),
     )
     bp_grant_ceiling_input = st.number_input(
         _t("Massimale contributo ipotizzato [€]"), min_value=0.0, value=0.0,
-        step=10000.0, key="bp_grant_ceiling_eur",
+        step=10000.0, key="bp_grant_ceiling_eur", disabled=not bp_historical_pnrr_awarded,
         help=_t("Zero = massimale non specificato; il calcolo resta ipotetico."),
     )
     bp_grant_ceiling = float(bp_grant_ceiling_input) if bp_grant_ceiling_input > 0 else None
-    if bp_eligible_capex <= 0:
-        st.info(_t("CAPEX ammissibile non indicato: contributo PNRR stimato zero."))
+    if not bp_historical_pnrr_awarded or bp_eligible_capex <= 0:
+        st.info(_t("Contributo PNRR storico stimato zero: manca una concessione dichiarata con riferimento e/o CAPEX ammissibile."))
 
     # ── RIEPILOGO TARIFFA ──────────────────────────────────────────────
     _tot_premi = (
@@ -5620,10 +5621,10 @@ with tab_plan:
     )
     _tariffa_lorda = _tr_aggiudicata + _tot_premi
 
-    if bp_mecca == BP_MECCA_TP:
+    if bp_historical_pnrr_awarded and bp_mecca == BP_MECCA_TP:
         _tariffa_netta_tp = _tariffa_lorda - bp_prezzo_gas - bp_prezzo_go
         _recap_line = (
-            f"**TR aggiudicata** {fmt_it(_tr_aggiudicata, 1)} + "
+            f"**TR storica dichiarata** {fmt_it(_tr_aggiudicata, 1)} + "
             f"**Premi** {fmt_it(_tot_premi, 1)} = "
             f"**{fmt_it(_tariffa_lorda, 1)} €/MWh lorda** → "
             f"TP netta = {fmt_it(_tariffa_lorda, 1)} − {fmt_it(bp_prezzo_gas, 1)} (gas) − "
@@ -5631,15 +5632,18 @@ with tab_plan:
             f"**{fmt_it(_tariffa_netta_tp, 1)} €/MWh netta incentivo**"
         )
         bp_tariffa_eff = _tariffa_lorda   # per BP: usiamo lorda (gas venduto separatamente)
-    else:
+    elif bp_historical_pnrr_awarded:
         _recap_line = (
-            f"**TR aggiudicata** {fmt_it(_tr_aggiudicata, 1)} + "
+            f"**TR storica dichiarata** {fmt_it(_tr_aggiudicata, 1)} + "
             f"**Premi** {fmt_it(_tot_premi, 1)} = "
             f"**{fmt_it(_tariffa_lorda, 1)} €/MWh** (TO — tutto incluso, GSE ritira gas + GO)"
         )
         bp_tariffa_eff = _tariffa_lorda
 
-    st.success(f"📐 **Riepilogo tariffa**: " + _recap_line + f" · Durata: **{BP_DURATA_TARIFFA_ANNI} anni**")
+    else:
+        bp_tariffa_eff = _tariffa_lorda
+        _recap_line = f"**Prezzo illustrativo** {fmt_it(bp_tariffa_eur_mwh, 1)} + premi commerciali ipotizzati {fmt_it(_tot_premi, 1)} = **{fmt_it(bp_tariffa_eff, 1)} €/MWh**; nessuna tariffa incentivante."
+    st.info(f"📐 **Riepilogo scenario economico**: " + _recap_line + f" · Orizzonte simulazione: **{BP_DURATA_TARIFFA_ANNI} anni**")
 
     # Ricavi del consuntivo DB con la tariffa d'impianto appena definita
     # (usati dagli export del tab Risultati).
@@ -5655,7 +5659,7 @@ with tab_plan:
     # 🎯 HERO ECONOMICO — KPI principali sempre visibili in cima alla
     # sezione Business Plan. Calcolati dal Business Plan engine
     # `core.business_plan.build_business_plan()`.
-    st.caption(_t("Contributo PNRR non stimato senza CAPEX ammissibile verificato e massimale applicabile."))
+    st.caption(_t("Contributo PNRR storico simulabile soltanto con concessione dichiarata, riferimento, CAPEX ammissibile e condizioni da verificare."))
     # =================================================================
     try:
         from core.business_plan import (
@@ -5688,6 +5692,8 @@ with tab_plan:
             pnrr_quota_pct=float(bp_pnrr_pct),
             eligible_capex_eur=float(bp_eligible_capex),
             grant_ceiling_eur=bp_grant_ceiling,
+            historical_pnrr_awarded=bp_historical_pnrr_awarded,
+            historical_pnrr_reference=bp_pnrr_reference if bp_historical_pnrr_awarded else None,
             leverage_pct=float(_ss.get("bp_input_leverage", _H_LEV)),
             interest_rate_pct=float(_ss.get("bp_input_rate", _H_RATE)),
             loan_duration_years=int(_ss.get("bp_input_loan", _H_LOAN)),
@@ -5704,7 +5710,7 @@ with tab_plan:
         _hero_cols[1].metric(
             _t("CAPEX totale"),
             f"{fmt_it(_bp_hero.capex_total / 1_000_000, 1)}M €",
-            help=_t("Investimento totale stimato per la realizzazione dell'impianto chiavi in mano, comprensivo di costi forfait e PNRR.")
+            help=_t("Investimento totale stimato per la realizzazione dell'impianto chiavi in mano, comprensivo di costi forfait, prima di eventuale contributo storico.")
         )
         _hero_cols[2].metric(
             "IRR Equity",
@@ -5719,7 +5725,7 @@ with tab_plan:
         _hero_cols[4].metric(
             _t("Payback"),
             f"{_bp_hero.payback_years:.1f} {_t('anni')}" if _bp_hero.payback_years else "—",
-            help=_t("Tempo di recupero (in anni) del capitale proprio investito, al netto del finanziamento e del PNRR.")
+            help=_t("Tempo di recupero (in anni) del capitale proprio investito, al netto del finanziamento e di eventuale contributo storico.")
         )
         st.caption("ℹ️ " + _t(
             "KPI economici con gli stessi parametri del **💼 Business Plan completo** "
@@ -5863,7 +5869,9 @@ with tab_results:
                 "APP_MODE_LABEL": _MODE["label"], "end_use": end_use,
                 "bp_tariffa_eff_mwh": float(tariffa_media_ponderata), "bp_ore_anno": 8500.0,
                 "bp_durata_tariffa": BP_DURATA_TARIFFA_ANNI,
-                "bp_pnrr_pct": st.session_state.get("bp_pnrr_pct", 40.0),
+                "bp_pnrr_pct": bp_pnrr_pct,
+                "historical_pnrr_awarded": bp_historical_pnrr_awarded,
+                "historical_pnrr_reference": bp_pnrr_reference if bp_historical_pnrr_awarded else None,
                 "bp_eligible_capex_eur": float(bp_eligible_capex),
                 "bp_grant_ceiling_eur": bp_grant_ceiling,
                 "bp_tax_rate_pct": BP_TAX_RATE_PCT, "bp_ammort_anni": BP_AMMORTAMENTO_ANNI,
@@ -7001,7 +7009,7 @@ with tab_plan:
             # === Aggiunge contesto Business Plan ===
             # Tariffa effettiva DM 2022 (€/MWh) per la sheet "Business Plan".
             _bp_tariffa_mwh = (
-                float(bp_tariffa_eff) if bp_result is not None else 131.0
+                float(bp_tariffa_eff) if bp_result is not None else 0.0
             )
 
             # Ore anno default 8500 (puo' essere editato in Excel)
@@ -7021,6 +7029,8 @@ with tab_plan:
 
                 "bp_durata_tariffa":         BP_DURATA_TARIFFA_ANNI,
                 "bp_pnrr_pct":               bp_pnrr_pct,
+                "historical_pnrr_awarded": bp_historical_pnrr_awarded,
+                "historical_pnrr_reference": bp_pnrr_reference if bp_historical_pnrr_awarded else None,
                 "bp_eligible_capex_eur":      float(bp_eligible_capex),
                 "bp_grant_ceiling_eur":       bp_grant_ceiling,
 
@@ -7090,6 +7100,8 @@ with tab_plan:
             "bp_ribasso_pct": bp_ribasso_pct,
             "bp_tariffa_eff": bp_tariffa_eff,
             "bp_pnrr_pct": bp_pnrr_pct,
+            "historical_pnrr_awarded": bp_historical_pnrr_awarded,
+            "historical_pnrr_reference": bp_pnrr_reference if bp_historical_pnrr_awarded else None,
             "bp_eligible_capex_eur": float(bp_eligible_capex),
             "bp_grant_ceiling_eur": bp_grant_ceiling,
 
@@ -7357,10 +7369,9 @@ with tab_plan:
                 # impostato in «DM 2022 — Incentivi» (bp_pnrr_pct); qui viene
                 # ereditato per coerenza, così l'utente non vede due percentuali
                 # diverse sullo stesso impianto.
-                _bp_pnrr = float(st.session_state.get(
-                    "bp_pnrr_pct", BP_PNRR_QUOTA_PCT_DEFAULT))
-                st.metric("🇪🇺 PNRR " + _t("ipotesi contributo"), f"{_bp_pnrr:.0f}%")
-                st.caption(_t("CAPEX ammissibile e massimale ipotizzati in «DM 2022 — Incentivi». Non costituisce ammissione al contributo."))
+                _bp_pnrr = float(bp_pnrr_pct)
+                st.metric("🇪🇺 " + _t("PNRR storico dichiarato"), f"{_bp_pnrr:.0f}%")
+                st.caption(_t("Contributo zero per nuovi progetti. Parametri storici dichiarati in Configurazione impianto; nessuna verifica della concessione."))
             with _bpc2:
                 st.markdown("**" + _t("Costi operativi (OPEX)") + "**")
                 _bp_opex_unit = st.number_input(
@@ -7408,6 +7419,8 @@ with tab_plan:
             pnrr_quota_pct=_bp_pnrr,
             eligible_capex_eur=float(bp_eligible_capex),
             grant_ceiling_eur=bp_grant_ceiling,
+            historical_pnrr_awarded=bp_historical_pnrr_awarded,
+            historical_pnrr_reference=bp_pnrr_reference if bp_historical_pnrr_awarded else None,
             leverage_pct=_bp_leverage,
             interest_rate_pct=_bp_rate,
             loan_duration_years=int(_bp_loan),
@@ -7422,7 +7435,7 @@ with tab_plan:
                       f"{fmt_it(_bp.capex_total / 1_000_000, 2)} M€")
         _bpk2.metric(_t("Equity richiesto"),
                       f"{fmt_it(_bp.capex_equity / 1_000_000, 2)} M€",
-                      delta=f"PNRR: {fmt_it(_bp.pnrr_grant / 1_000_000, 2)} M€"
+                      delta=f"PNRR storico: {fmt_it(_bp.pnrr_grant / 1_000_000, 2)} M€"
                             if _bp.pnrr_grant > 0 else None)
         _bpk3.metric("IRR Equity",
                       f"{_bp.irr_equity * 100:.1f}%"
@@ -7507,6 +7520,8 @@ with tab_plan:
                 "inflation_pct": _bp_inflation,
                 "discount_rate_pct": _bp_discount,
                 "pnrr_pct": _bp_pnrr,
+                "historical_pnrr_awarded": bp_historical_pnrr_awarded,
+                "historical_pnrr_reference": bp_pnrr_reference if bp_historical_pnrr_awarded else None,
                 "eligible_capex_eur": float(bp_eligible_capex),
                 "grant_ceiling_eur": bp_grant_ceiling,
                 "lang": _LANG,

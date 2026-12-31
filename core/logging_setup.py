@@ -31,6 +31,8 @@ import sys
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
+from core.auth import is_demo_mode
+
 _CONFIGURED = False
 _SENTRY_INITIALIZED = False
 
@@ -46,7 +48,8 @@ def _init_sentry() -> None:
     ``traces_sample_rate`` da secrets (default 0.1 = 10%).
     """
     global _SENTRY_INITIALIZED
-    if _SENTRY_INITIALIZED:
+    # Demo pubblica: nessuna telemetria, anche se un DSN fosse configurato.
+    if is_demo_mode() or _SENTRY_INITIALIZED:
         return
 
     dsn: str = ""
@@ -98,7 +101,7 @@ def _read_version() -> str:
 
 def _setup_root() -> None:
     global _CONFIGURED
-    if _CONFIGURED:
+    if is_demo_mode() or _CONFIGURED:
         return
 
     root = logging.getLogger("metaniq")
@@ -146,6 +149,14 @@ def _setup_root() -> None:
 
 def get_logger(name: str) -> logging.Logger:
     """Restituisce un logger figlio del root 'metaniq', configurato se necessario."""
+    if is_demo_mode():
+        # Le chiamate del logger possono includere un identificativo impianto
+        # immesso dall'utente o dettagli delle eccezioni: niente file, console,
+        # propagazione o breadcrumb Sentry nella demo pubblica.
+        logger = logging.getLogger("metaniq.demo_disabled")
+        logger.disabled = True
+        logger.propagate = False
+        return logger
     _setup_root()
     if not name.startswith("metaniq"):
         name = f"metaniq.{name}"
