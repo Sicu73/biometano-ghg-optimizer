@@ -17,6 +17,7 @@ from __future__ import annotations
 import streamlit as st
 
 from core import download_gate as _gate
+from core.auth import is_demo_mode
 
 try:
     from i18n_runtime import t as _t_default
@@ -35,10 +36,13 @@ def _key_for(label: str, key: str | None) -> str:
 def render_unlock_form(document: str, key: str, t=None) -> bool:
     """Form di identificazione. True se l'utente si e' appena sbloccato."""
     _t = t or _t_default
-    st.caption(_t(
-        "Per scaricare i report lascia un contatto: l'app resta libera, "
-        "i documenti no."
-    ))
+    if is_demo_mode():
+        st.caption(_t("Demo: usa esclusivamente dati fittizi per sbloccare i download di questa sessione. Non inserire recapiti reali."))
+    else:
+        st.caption(_t(
+            "Per scaricare i report lascia un contatto: l'app resta libera, "
+            "i documenti no."
+        ))
     with st.form(f"{key}__form", clear_on_submit=False):
         name = st.text_input(_t("Nome e cognome"), key=f"{key}__name")
         email = st.text_input(_t("Email"), key=f"{key}__email")

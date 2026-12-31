@@ -84,6 +84,8 @@ def tmp_db(tmp_path, monkeypatch):
     """DB SQLite isolato: nessun rischio di toccare data/metaniq_daily.db."""
     db = tmp_path / "metaniq_test.db"
     monkeypatch.setattr(persistence, "_DEFAULT_DB_PATH", str(db))
+    # Explicit synthetic fixture, not the public runtime resolver.
+    monkeypatch.setattr(persistence, "_resolve_db_path", lambda path: path or str(db))
     monkeypatch.setattr(persistence, "_resolve_tenant", lambda tenant_id, path=None: "synthetic-ui")
     persistence.init_db(str(db))
     return str(db)

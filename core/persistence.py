@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 import sqlite3
 import uuid
+from contextlib import contextmanager
 from math import isfinite
 from core.validators import validate_daily_entry
 from datetime import date, datetime, timezone
@@ -69,11 +70,59 @@ def _ensure_dir(path: str) -> None:
         os.makedirs(d, exist_ok=True)
 
 
-def _connect(path: str) -> sqlite3.Connection:
-    _ensure_dir(path)
-    conn = sqlite3.connect(path)
-    conn.execute("PRAGMA foreign_keys = ON;")
-    return conn
+_DEMO_URI_PREFIX = "file:metaniq-demo-"
+_DEMO_DB_KEY = "_daily_demo_db"
+
+
+def _resolve_db_path(path: str | None) -> str:
+    """Use no production DB at all in public demo, including schema creation.
+
+    Each Streamlit session retains its own named in-memory SQLite database.
+    The keeper keeps it alive across reruns; SQLite discards it when the session
+    and its last connection are released. No files or backups are created.
+    """
+    from core.auth import is_demo_mode
+    if is_demo_mode() is True:
+        import streamlit as st
+        from streamlit.runtime.scriptrunner import get_script_run_ctx
+        if get_script_run_ctx(suppress_warning=True) is None:
+            raise PermissionError("Demo disponibile solo in una sessione isolata")
+        if path is not None:
+            raise PermissionError("Percorsi database espliciti vietati in demo")
+        existing = st.session_state.get(_DEMO_DB_KEY)
+        if existing is None:
+            uri = f"{_DEMO_URI_PREFIX}{uuid.uuid4().hex}?mode=memory&cache=shared"
+            # This keeper is not used for operations, only lifetime ownership;
+            # reruns and disposal can happen on a different Streamlit thread.
+            keeper = sqlite3.connect(uri, uri=True, check_same_thread=False)
+            st.session_state[_DEMO_DB_KEY] = (uri, keeper)
+            return uri
+        uri, keeper = existing
+        if (not isinstance(uri, str) or not uri.startswith(_DEMO_URI_PREFIX)
+                or not isinstance(keeper, sqlite3.Connection)):
+            raise PermissionError("Database demo non valido")
+        return uri
+    if path is not None and str(path).startswith(_DEMO_URI_PREFIX):
+        raise PermissionError("Database demo non utilizzabile fuori dalla sessione")
+    return path or _DEFAULT_DB_PATH
+
+
+@contextmanager
+def _connect(path: str):
+    if str(path).startswith(_DEMO_URI_PREFIX):
+        # Only the resolver can produce the current session's memory URI.
+        if path != _resolve_db_path(None):
+            raise PermissionError("Database demo non autorizzato")
+        conn = sqlite3.connect(path, uri=True)
+    else:
+        _ensure_dir(path)
+        conn = sqlite3.connect(path)
+    try:
+        conn.execute("PRAGMA foreign_keys = ON;")
+        with conn:
+            yield conn
+    finally:
+        conn.close()
 
 
 def init_db(path: str | None = None) -> str:
@@ -82,7 +131,7 @@ def init_db(path: str | None = None) -> str:
     I record legacy senza namespace restano intatti: richiedono una migrazione
     autorizzata con mappatura proprietario/impianto prima di essere visibili.
     """
-    db_path = path or _DEFAULT_DB_PATH
+    db_path = _resolve_db_path(path)
     with _connect(db_path) as conn:
         conn.executescript(
             """

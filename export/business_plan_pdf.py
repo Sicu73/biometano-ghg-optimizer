@@ -209,6 +209,9 @@ def build_business_plan_pdf(bp: Any, meta: dict | None = None) -> BytesIO:
             "biomethane plant DM 2022 / RED III"),
         h_sub))
 
+    def _meur(x):
+        return f"{_fmt_eur((x or 0) / 1_000_000, 2)} M€"
+
     # ---- Parametri input ----
     story.append(Paragraph(T("Parametri di input", "Input parameters"), h_sec))
     _ptype = _clean(meta.get("plant_type_label")) or "-"
@@ -259,9 +262,6 @@ def build_business_plan_pdf(bp: Any, meta: dict | None = None) -> BytesIO:
 
     # ---- KPI ----
     story.append(Paragraph(T("Indicatori sintetici", "Summary KPIs"), h_sec))
-
-    def _meur(x):
-        return f"{_fmt_eur((x or 0) / 1_000_000, 2)} M€"
 
     _irr_e = getattr(bp, "irr_equity", 0.0)
     _irr_p = getattr(bp, "irr_project", 0.0)

@@ -1225,6 +1225,10 @@ except ImportError:
     st.error(_t("Autenticazione non disponibile. Accesso sospeso per sicurezza."))
     st.stop()
 
+from core.auth import is_demo_mode as _is_demo_mode_ui
+if _is_demo_mode_ui():
+    st.warning(_t("Demo: solo dati fittizi, i dati non sono permanenti; nessuna certificazione. Non inserire dati reali o personali."))
+
 # Gate sui soli download: l'app resta aperta a chiunque, i report chiedono
 # nome/email/azienda. Vedi core/download_gate.py per il modello e per i
 # canali di recapito dei contatti.
@@ -2891,8 +2895,8 @@ with st.sidebar:
 
     def _fmt_feed(_x):
         _d = FEEDSTOCK_DB[_x]
-        _adv = ('🌽 cap30%' if _d.get('annex_ix') is None
-                else f"IX-{_d.get('annex_ix')} ✓{_t('avanzato', _feed_lang)}")
+        _adv = ('🌽 food/feed?' if _d.get('annex_ix') is None
+                else f"IX-{_d.get('annex_ix')} · {_t('classificazione matrice', _feed_lang)}")
         return (f"{_t(_x, _feed_lang)} · "
                 f"eec={fmt_it(_d['eec'], 1, signed=True, lang=_feed_lang)} · "
                 f"{_adv} · ⓘ {_eec_origin(_x)}")
@@ -2944,8 +2948,8 @@ with st.sidebar:
             key=_kb,
             help=_t(
                 "ⓘ origine eec: UNI/TS A.5 = valore di norma · JEC/KTBL = banca dati LCA · "
-                "RED III = credito effluenti. '🌽 cap30%' = food/feed (single counting CIC); "
-                "IX-A/IX-B = Annex IX avanzato (double counting CIC)."
+                "RED III = credito effluenti. food/feed? = classificazione da verificare; "
+                "IX-A/IX-B = classificazione indicativa della matrice in Allegato IX; non prova ammissibilità, premio o certificazione."
             ),
         )
 
@@ -3014,9 +3018,7 @@ with st.sidebar:
                 "conserva la dichiarazione baseline di stoccaggio del fornitore."
             ).format(n=_n_tier_d))
         st.caption(_t(
-            "Annex IX = RED III Allegato IX: A (sottoprodotti/effluenti, avanzato) o "
-            "B (oli/grassi, avanzato). '—' = food/feed crop (cap colture dedicate, "
-            "no double counting CIC, no premio avanzato DM 15/9/2022)."
+            "Allegato IX: A/B indica una classificazione indicativa della matrice; non implica qualifica del biometano, ammissibilità a incentivi o certificazione. Verificare origine effettiva, classificazione e destinazione."
         ))
         # Dossier di conformità OdC (PDF) — catalogo completo eec/tier/fonti.
         try:
@@ -3737,12 +3739,12 @@ def _render_daily_ops_panel(_key_prefix: str = ""):
 
             notes = []
             if not cap_ok:
-                notes.append(_t("Violazione cap"))
+                notes.append(_t("Picco stimato sopra cap"))
             if not sav_ok:
                 notes.append(_t("Saving < soglia"))
 
             if not notes:
-                return _t("OK")
+                return _t("Controlli simulati superati")
             return " + ".join(notes)
 
         def _sav_display(c, biomass_t, hours_run):
@@ -3802,8 +3804,15 @@ def _render_daily_ops_panel(_key_prefix: str = ""):
             _row["Note"]         = _row_note(_c, _bio_row, _h)
             _edit_rows.append(_row)
 
+        # Non confondere assenza di dati utili con esito negativo.
+        _mtd_numeric_available = bool(_agg.biomass_total_t > 0 and _agg.ghg_evidence_available)
+        _mtd_assessment_available = bool(_mtd_numeric_available and (not _cap_smch or _agg.cap_evidence_available)
+            and _CONST.normalize_dm2022_end_use(st.session_state.get('end_use_sel')) not in
+                (_CONST.DM2022_LNG_LABEL, _CONST.DM2022_UNSPECIFIED_LABEL))
         _is_sust_mtd = _kpis.get('compliant', False)
         _sust_icon = "✅ SOGLIA SIMULATA RAGGIUNTA" if _is_sust_mtd else "❌ SOGLIA SIMULATA NON RAGGIUNTA"
+        if not _mtd_assessment_available:
+            _sust_icon = _t("NON VALUTABILE")
         _totals_row = {
             "Data": "TOTALE MESE",
             _HOURS_COL: sum(float(_hours_map.get(_d, 0.0)) for _d in _all_days)
@@ -3817,19 +3826,21 @@ def _render_daily_ops_panel(_key_prefix: str = ""):
         _totals_row[_SMH_GROSS_COL] = _kpis.get('sm3_gross', 0.0) / _compiled_hours if _compiled_hours > 0 else 0.0
         _totals_row[_SMH_COL] = _kpis.get('sm3_netti', 0.0) / _compiled_hours if _compiled_hours > 0 else 0.0
         _msav_tot = float(_kpis.get('saving_pct', 0.0))
-        _totals_row[_SAV_COL] = f"{'🟢' if _msav_tot >= _thr_pct_pre else '🔴'} {_msav_tot:.2f}"
+        _totals_row[_SAV_COL] = f"{'🟢' if _msav_tot >= _thr_pct_pre else '🔴'} {_msav_tot:.2f}" if _mtd_numeric_available else "-"
         _totals_row[_REMI_FLOW_COL] = _kpis.get('remi_vb_total', 0.0) / _compiled_hours if _compiled_hours > 0 else 0.0
         _totals_row[_OK_COL] = _sust_icon
         _saving_pct = _kpis.get('saving_pct_net', 0.0)
         _thr = _kpis.get('threshold', 0.0)
-        if _is_sust_mtd:
-            _totals_row["Note"] = f"OK — Saving {_saving_pct:.1f}% (≥ {_thr:.0f}%) e limiti rispettati"
+        if not _mtd_assessment_available:
+            _totals_row["Note"] = _t("Non valutabile: dati, percorso o controlli gestionali insufficienti")
+        elif _is_sust_mtd:
+            _totals_row["Note"] = f"Simulazione: saving {_saving_pct:.1f}% (≥ {_thr:.0f}%) e controlli gestionali simulati superati"
         else:
             if _saving_pct < _thr:
-                _totals_row["Note"] = f"KO — Saving {_saving_pct:.1f}% (soglia {_thr:.0f}%)"
+                _totals_row["Note"] = f"Simulazione: saving sotto soglia {_saving_pct:.1f}% (soglia {_thr:.0f}%)"
             else:
                 _failed_c = [c.get("name", "") for c in _kpis.get('constraints_status', []) if not c.get("ok", True)]
-                _totals_row["Note"] = "KO — Vincoli violati: " + " | ".join(_failed_c)
+                _totals_row["Note"] = "Simulazione: controlli non superati: " + " | ".join(_failed_c)
 
         _edit_rows.append(_totals_row)
         _edit_df = _pd_daily.DataFrame(_edit_rows)
@@ -3925,7 +3936,7 @@ def _render_daily_ops_panel(_key_prefix: str = ""):
                 ),
                 "Note": st.column_config.TextColumn(
                     _t("Note"), disabled=True, width="medium",
-                    help=_t("Dettaglio dell'esito (es. OK, Violazione cap, Saving sotto soglia)."),
+                    help=_t("Dettaglio dei controlli simulati, non certificazione."),
                 ),
                 _REMI_VB_COL: st.column_config.NumberColumn(
                     _t(_REMI_VB_COL), min_value=0.0, format="%.0f",
@@ -3971,12 +3982,20 @@ def _render_daily_ops_panel(_key_prefix: str = ""):
         # dell'editor, formattata in modo da spiccare immediatamente sotto
         # la tabella giornaliera.
         # =================================================================
+        # Non confondere assenza di dati utili con esito negativo.
+        _mtd_numeric_available = bool(_agg.biomass_total_t > 0 and _agg.ghg_evidence_available)
+        _mtd_assessment_available = bool(_mtd_numeric_available and (not _cap_smch or _agg.cap_evidence_available)
+            and _CONST.normalize_dm2022_end_use(st.session_state.get('end_use_sel')) not in
+                (_CONST.DM2022_LNG_LABEL, _CONST.DM2022_UNSPECIFIED_LABEL))
         _is_sust_mtd = _kpis.get('compliant', False)
         _sust_color = "#059669" if _is_sust_mtd else "#DC2626"
         _sust_bg = ("linear-gradient(135deg,#059669 0%,#047857 100%)"
                     if _is_sust_mtd else
                     "linear-gradient(135deg,#DC2626 0%,#991B1B 100%)")
-        _sust_icon_full = "✅ OK" if _is_sust_mtd else "❌ KO"
+        _sust_icon_full = (_t("Soglia raggiunta") if _is_sust_mtd else _t("Soglia non raggiunta")) if _mtd_assessment_available else _t("NON VALUTABILE")
+        if not _mtd_assessment_available:
+            _sust_color = "#94A3B8"
+            _sust_bg = "linear-gradient(135deg,#64748B 0%,#475569 100%)"
         # Note sintetiche compatte. Usa il MSG esatto dei constraint (es. "3
         # giorno/i sopra cap autorizzativo") invece del solo nome: il valore
         # medio mensile può essere sotto soglia ma giorni singoli sopra → spiega.
@@ -3986,14 +4005,16 @@ def _render_daily_ops_panel(_key_prefix: str = ""):
             for c in _kpis.get('constraints_status', [])
             if not c.get("ok", True)
         ]
-        if _is_sust_mtd:
+        if not _mtd_assessment_available:
+            _note_mtd = _t("Non valutabile")
+        elif _is_sust_mtd:
             _note_mtd = f"Saving {_saving_pct_net:.1f}% ≥ {_thr_pct:.0f}%"
         elif _saving_pct_net < _thr_pct:
             _note_mtd = f"Saving {_saving_pct_net:.1f}% < {_thr_pct:.0f}%"
         elif _failed_msgs:
-            _note_mtd = "KO: " + " · ".join(_failed_msgs)
+            _note_mtd = "Controlli simulati non superati: " + " · ".join(_failed_msgs)
         else:
-            _note_mtd = "KO"
+            _note_mtd = "Soglia simulata non raggiunta"
 
         # Costruisco header + valori della riga totale per OGNI colonna.
         # Usiamo _compiled_hours (calcolato sopra a riga ~2636 PRIMA che la
@@ -4022,7 +4043,7 @@ def _render_daily_ops_panel(_key_prefix: str = ""):
         _cells.append(("Tot t",   _BIO_TOT_COL,                  f"{_it_num(_kpis.get('biomass_total_t', 0.0), 1)}t",         "right"))
         _cells.append(("Sm³ tot", _REMI_VB_COL,                  f"{_it_num(_kpis.get('remi_vb_total', 0.0), 0)}",            "right"))
         _cells.append(("Sm³/h",   _SMH_COL,                      f"{_it_num(_tot_smh_net, 1)}",                                "right"))
-        _cells.append(("Saving",  _SAV_COL,                      f"{_kpis.get('saving_pct', 0.0):.2f}%",                       "right"))
+        _cells.append(("Saving",  _SAV_COL,                      f"{_kpis.get('saving_pct', 0.0):.2f}%" if _mtd_numeric_available else "-",                       "right"))
         _cells.append(("Esito",   _OK_COL,                       _sust_icon_full,                                              "center"))
 
         # Genero HTML thead + tbody (1 sola riga totale) — ultra compatto
@@ -4105,8 +4126,8 @@ def _render_daily_ops_panel(_key_prefix: str = ""):
                     f"{_t('media mensile stimata sotto cap; picchi e titolo autorizzativo da verificare.')}"
                 )
         st.caption(
-            f"✅ **{_n_ok}** {_t('giorni OK')} · "
-            f"❌ **{_n_cap_viol + _n_save_viol}** {_t('giorni con violazioni')} "
+            f"✅ **{_n_ok}** {_t('giorni: controlli simulati superati')} · "
+            f"❌ **{_n_cap_viol + _n_save_viol}** {_t('controlli simulati non superati')} "
             f"({_n_cap_viol} {_t('cap')} / {_n_save_viol} {_t('saving')}) · "
             f"— **{len(_all_days) - _n_days_data}** {_t('giorni senza dati')} · "
             f"{_t('cap')} {_cap_smch:,.0f} Sm³/h · {_t('soglia')} {_thr_pct:.1f}% — "
@@ -4131,7 +4152,7 @@ def _render_daily_ops_panel(_key_prefix: str = ""):
         # =================================================================
         # Audit robustezza #20: mese vuoto NON deve mostrare "SOGLIA SIMULATA RAGGIUNTA
         # 100%". Quando non ci sono dati, mostriamo banner neutro "in attesa".
-        if _n_days_data == 0:
+        if not _mtd_assessment_available:
             st.markdown(
                 f"""
                 <div style='background:linear-gradient(135deg,#64748B 0%,#475569 100%);
@@ -4140,17 +4161,17 @@ def _render_daily_ops_panel(_key_prefix: str = ""):
                      box-shadow:0 4px 12px rgba(15,23,42,0.18);'>
                     <div style='font-size:0.7rem;font-weight:700;letter-spacing:1.5px;
                          text-transform:uppercase;opacity:0.85;margin-bottom:4px;'>
-                        {_t('Esito ufficiale')} — {_regime_lbl}
+                        {_t('Esito simulazione (non certificazione)')} — {_regime_lbl}
                     </div>
                     <div style='display:flex;align-items:center;gap:14px;'>
                         <div style='font-size:2.2rem;line-height:1;'>⏳</div>
                         <div>
                             <div style='font-size:1.6rem;font-weight:700;line-height:1.1;'>
-                                {_t('IN ATTESA DI DATI')}
+                                {_t('IN ATTESA DI DATI' if not _mtd_numeric_available else 'NON VALUTABILE')}
                             </div>
                             <div style='font-size:0.95rem;opacity:0.95;margin-top:4px;'>
-                                {_t('Inserisci almeno un giorno con biomassa &gt; 0 '
-                                    'per calcolare il saving GHG mensile.')}
+                                {_t('Dati GHG insufficienti per il calcolo mensile.' if not _mtd_numeric_available else
+                                    'Percorso o controlli gestionali non valutabili; il saving disponibile resta una stima.')}
                             </div>
                         </div>
                     </div>
@@ -4173,7 +4194,7 @@ def _render_daily_ops_panel(_key_prefix: str = ""):
                 if _kpis['saving_pct'] >= _thr_pct:
                     _detail = (f"{_t('saving')} <b>{_kpis['saving_pct']:.2f}%</b> ≥ "
                                f"{_t('soglia')} {_thr_pct:.2f}%. "
-                               f"<b>{_t('Tuttavia, ci sono vincoli di regime violati')}</b> ({_t('vedi Dettagli')}).")
+                               f"<b>{_t('Tuttavia, alcuni controlli gestionali simulati non sono superati')}</b> ({_t('vedi Dettagli')}).")
                 else:
                     _detail = (f"{_t('saving')} <b>{_kpis['saving_pct']:.2f}%</b> &lt; "
                                f"{_t('soglia')} {_thr_pct:.2f}% "
@@ -4185,7 +4206,7 @@ def _render_daily_ops_panel(_key_prefix: str = ""):
                      box-shadow:0 4px 12px rgba(15,23,42,0.18);'>
                     <div style='font-size:0.7rem;font-weight:700;letter-spacing:1.5px;
                          text-transform:uppercase;opacity:0.85;margin-bottom:4px;'>
-                        {_t('Esito ufficiale')} — {_regime_lbl}
+                        {_t('Esito simulazione (non certificazione)')} — {_regime_lbl}
                     </div>
                     <div style='display:flex;align-items:center;gap:14px;'>
                         <div style='font-size:2.2rem;line-height:1;'>{_icon}</div>
@@ -7574,58 +7595,59 @@ with st.sidebar:
         else:
             st.caption(_t("Manuale non disponibile."))
     # ── CTA marketing: richiesta demo / contatto ───────────────────────────
-    with st.expander("📩 " + _t("Richiedi una demo"), expanded=False):
-        st.caption(_t(
-            "Vuoi una demo guidata, un account di prova o una valutazione "
-            "per il tuo impianto? Lascia i tuoi dati: ti ricontatto io."
-        ))
-        with st.form("lead_demo_form", clear_on_submit=False):
-            _lead_name = st.text_input(_t("Nome e cognome"), key="lead_name")
-            _lead_email = st.text_input(_t("Email"), key="lead_email")
-            _lead_company = st.text_input(
-                _t("Azienda / Impianto"), key="lead_company"
+    if not _is_demo_mode_ui():
+        with st.expander("📩 " + _t("Richiedi una demo"), expanded=False):
+            st.caption(_t(
+                "Vuoi una demo guidata, un account di prova o una valutazione "
+                "per il tuo impianto? Lascia i tuoi dati: ti ricontatto io."
+            ))
+            with st.form("lead_demo_form", clear_on_submit=False):
+                _lead_name = st.text_input(_t("Nome e cognome"), key="lead_name")
+                _lead_email = st.text_input(_t("Email"), key="lead_email")
+                _lead_company = st.text_input(
+                    _t("Azienda / Impianto"), key="lead_company"
+                )
+                _lead_msg = st.text_area(
+                    _t("Messaggio (opzionale)"), key="lead_msg", height=80
+                )
+                _lead_submit = st.form_submit_button(
+                    "📨 " + _t("Invia richiesta"), width='stretch'
+                )
+            if _lead_submit:
+                if not (_lead_email or "").strip():
+                    st.warning(_t("Inserisci almeno un'email per essere ricontattato."))
+                else:
+                    _saved = _leads.log_lead(
+                        name=_lead_name or "",
+                        email=_lead_email or "",
+                        company=_lead_company or "",
+                        message=_lead_msg or "",
+                        source="in_app_cta",
+                    )
+                    _mailto = _leads.build_mailto(
+                        name=_lead_name or "",
+                        email=_lead_email or "",
+                        company=_lead_company or "",
+                        message=_lead_msg or "",
+                    )
+                    st.success(_t("Richiesta registrata. Grazie!"))
+                    # Canale di recapito affidabile (DB Cloud effimero): mailto
+                    st.markdown(
+                        f"<a href='{_mailto}' target='_blank' "
+                        f"style='display:inline-block; margin-top:6px; padding:8px 14px; "
+                        f"background:#F59E0B; color:#0F172A; font-weight:600; "
+                        f"border-radius:8px; text-decoration:none;'>"
+                        f"✉️ {_html.escape(_t('Conferma via email'))}</a>",
+                        unsafe_allow_html=True,
+                    )
+                    _LOG.info(
+                        "lead_cta_submitted saved_to_db=%s email_present=%s",
+                        _saved, bool((_lead_email or '').strip()),
+                    )
+            st.caption(
+                _t("Oppure scrivimi direttamente:")
+                + f" [{_leads.CONTACT_EMAIL}](mailto:{_leads.CONTACT_EMAIL})"
             )
-            _lead_msg = st.text_area(
-                _t("Messaggio (opzionale)"), key="lead_msg", height=80
-            )
-            _lead_submit = st.form_submit_button(
-                "📨 " + _t("Invia richiesta"), width='stretch'
-            )
-        if _lead_submit:
-            if not (_lead_email or "").strip():
-                st.warning(_t("Inserisci almeno un'email per essere ricontattato."))
-            else:
-                _saved = _leads.log_lead(
-                    name=_lead_name or "",
-                    email=_lead_email or "",
-                    company=_lead_company or "",
-                    message=_lead_msg or "",
-                    source="in_app_cta",
-                )
-                _mailto = _leads.build_mailto(
-                    name=_lead_name or "",
-                    email=_lead_email or "",
-                    company=_lead_company or "",
-                    message=_lead_msg or "",
-                )
-                st.success(_t("Richiesta registrata. Grazie!"))
-                # Canale di recapito affidabile (DB Cloud effimero): mailto
-                st.markdown(
-                    f"<a href='{_mailto}' target='_blank' "
-                    f"style='display:inline-block; margin-top:6px; padding:8px 14px; "
-                    f"background:#F59E0B; color:#0F172A; font-weight:600; "
-                    f"border-radius:8px; text-decoration:none;'>"
-                    f"✉️ {_html.escape(_t('Conferma via email'))}</a>",
-                    unsafe_allow_html=True,
-                )
-                _LOG.info(
-                    "lead_cta_submitted saved_to_db=%s email_present=%s",
-                    _saved, bool((_lead_email or '').strip()),
-                )
-        st.caption(
-            _t("Oppure scrivimi direttamente:")
-            + f" [{_leads.CONTACT_EMAIL}](mailto:{_leads.CONTACT_EMAIL})"
-        )
     with st.expander("📜 " + _t("Termini & Privacy"), expanded=False):
         _legal_t1, _legal_t2, _legal_t3 = st.tabs([
             _t("Privacy"), _t("Termini di Servizio"), _t("Licenza"),

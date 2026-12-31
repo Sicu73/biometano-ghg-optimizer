@@ -39,6 +39,9 @@ def _ensure_dir(path: str) -> None:
 
 def init_leads_table(path: str | None = None) -> str:
     """Crea la tabella `leads` se assente (idempotente). Ritorna il path."""
+    from core.auth import is_demo_mode
+    if is_demo_mode() is True:
+        raise PermissionError("Registrazione contatti disattivata in demo")
     db_path = path or _DEFAULT_DB_PATH
     _ensure_dir(db_path)
     with sqlite3.connect(db_path) as conn:

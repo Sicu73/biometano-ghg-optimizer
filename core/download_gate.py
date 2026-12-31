@@ -103,7 +103,9 @@ def is_unlocked() -> bool:
     except Exception:
         return False  # gate attivo: errore di sessione non autorizza accesso
     try:
-        from core.auth import current_user
+        from core.auth import current_user, is_demo_mode
+        if is_demo_mode() is True:
+            return False
         if current_user() is not None:
             return True
     except Exception:
@@ -266,6 +268,9 @@ def deliver(identity: Identity, document: str) -> dict:
     Ritorna quali hanno funzionato: serve a distinguere "raccolto ma
     volatile" da "raccolto e recapitato".
     """
+    from core.auth import is_demo_mode
+    if is_demo_mode() is True:
+        return {key: False for key in ("webhook", "email", "supabase", "sqlite", "persisted")}
     payload = {
         **identity.as_dict(),
         "document": document,
